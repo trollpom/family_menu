@@ -12,6 +12,7 @@ try{
  const counts={};for(const [filename,store] of [['proshoper','5ka'],['perekpromo','perekrestok']]){
  const html=fs.readFileSync(root+filename+'.html','utf8'),source=p.regionalCatalogs.find(s=>s.store===store),rows=c.parseRegionalPromotions(html,source.url,now);assert.ok(rows.length>=(store==='5ka'?10:2));assert.ok(rows.every(r=>r.price>0&&r.packQuantity>0&&r.foodId&&r.regionVerified===1&&r.priceKind==='promotion'));assert.ok(rows.every(r=>r.validFrom<= '2026-10-14'&&r.validTo>= '2026-10-14'));assert.ok(rows.every(r=>r.url.startsWith(source.url+'#id_product_')));counts[store]=rows.length;
  assert.throws(()=>c.parseRegionalPromotions(html.replaceAll('Нижний Новгород','Москва'),source.url,now),/Регион/);assert.throws(()=>c.parseRegionalPromotions(html,source.url,new Date('2026-11-14T00:00:00Z')),/закончился/);
+ assert.throws(()=>c.parseRegionalPromotions(html,source.url,new Date('2026-10-01T00:00:00Z')),/начнёт действовать/);
  }
  assert.throws(()=>c.parseRegionalPromotions(fs.readFileSync(root+'magnitpromo.html','utf8'),p.regionalCatalogs[1].url,now),/закончился/);assert.throws(()=>c.parseRegionalPromotions(fs.readFileSync(root+'sparpromo.html','utf8'),p.regionalCatalogs[2].url,now),/изображениями/);
  assert.equal(p.catalogOffer({regionVerified:0,foodId:'rice',packQuantity:500}),null);assert.equal(p.catalogOffer({regionVerified:1,foodId:'rice',packQuantity:500,id:'x',store:'5ka',city:'Нижний Новгород',name:'Рис',price:5000,updatedAt:now.toISOString(),url}).kind,'catalog');

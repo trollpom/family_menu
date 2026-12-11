@@ -34,7 +34,7 @@ export function parseSparSearch(data:any,query:string):CollectedProduct[]{
  }
  return out;
 }
-export type SparSnapshot={kind:'spar-v2';startedAt:string;robots:string;calls:number;scanned:number;catalogChanges?:number;pending:{query:string;offset:number}[];totals:Record<string,number>;received:Record<string,number>;signatures:Record<string,string[]>;products:CollectedProduct[];failures?:number};
+export type SparSnapshot={kind:'spar-v2';startedAt:string;robots:string;calls:number;scanned:number;catalogChanges?:number;pending:{query:string;offset:number}[];totals:Record<string,number>;received:Record<string,number>;signatures:Record<string,string[]>;products:CollectedProduct[];hasStagedProducts?:boolean;failures?:number};
 export async function advanceSparSearch(download:(url:URL,missingRobots?:boolean)=>Promise<string>,robotsAllows:(robots:string,path:string)=>boolean,snapshot?:SparSnapshot,pageBudget=4):Promise<{snapshot:SparSnapshot;done:boolean;products:CollectedProduct[]}>{
  const base=new URL(SPAR_SEARCH),pageSize=15,maxRequests=2000;
  let state=snapshot;
@@ -67,7 +67,7 @@ export async function advanceSparSearch(download:(url:URL,missingRobots?:boolean
  state.products=[...new Map(state.products.map(p=>[p.url,p])).values()];
  if(JSON.stringify(state).length>8000000)throw new Error('Выгрузка SPAR слишком велика. Прежние цены сохранены.');
  const done=state.pending.length===0;
- if(done){for(const query of sparQueries)if(!Object.hasOwn(state.totals,query))throw new Error('Не все запросы SPAR прочитаны.');if(!state.products.length)throw new Error('SPAR не вернул подходящих товаров для Нижнего Новгорода.');}
+ if(done){for(const query of sparQueries)if(!Object.hasOwn(state.totals,query))throw new Error('Не все запросы SPAR прочитаны.');if(!state.products.length&&!state.hasStagedProducts)throw new Error('SPAR не вернул подходящих товаров для Нижнего Новгорода.');}
  return {snapshot:state,done,products:done?state.products:[]};
 }
 export async function collectSparSearch(download:(url:URL,missingRobots?:boolean)=>Promise<string>,robotsAllows:(robots:string,path:string)=>boolean){let snapshot:SparSnapshot|undefined;for(;;){const result=await advanceSparSearch(download,robotsAllows,snapshot);if(result.done)return result.products;snapshot=result.snapshot;}}

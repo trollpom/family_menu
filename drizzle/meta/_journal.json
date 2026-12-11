@@ -43,6 +43,13 @@
       "when": 1791967940486,
       "tag": "0005_gigantic_secret_warriors",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796991453171,
+      "tag": "0006_catalog_job_parts",
+      "breakpoints": true
     }
   ]
 }

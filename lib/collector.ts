@@ -1,5 +1,5 @@
 import { stores } from './model';
-import { regionalSource, officialSource, matchCatalogFood } from './catalog-prices';
+import { regionalCatalogs, regionalSource, officialSource, matchCatalogFood } from './catalog-prices';
 import { parseOfficialCatalog } from './official-catalogs';
 import { collectSparSearch } from './spar-search';
 import { collectSmartCatalog } from './smart-catalog';
@@ -56,14 +56,17 @@ export function parseProducts(html: string, pageUrl: string): CollectedProduct[]
   return [...unique.values()].slice(0,200);
 }
 export async function download(url: URL,missingRobots=false,body?:Record<string,unknown>): Promise<string> {
-  const response=await fetch(url.href,{method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,redirect:'manual',signal:AbortSignal.timeout(15000),headers:{'User-Agent':'PokupkiPersonal/1.0 (+catalog indexing; no login)','Accept':'application/json,text/html,application/ld+json',...(body?{'Content-Type':'application/json'}:{}),...(url.hostname==='magnit.ru'&&url.pathname.startsWith('/webgate/')?{'X-Device-Platform':'Web','X-Client-Name':'magnit','X-New-Magnit':'true'}:{})}});
+  const timeout = url.hostname === 'smart.swnn.ru' && url.pathname.startsWith('/WS/hs/exchange/') ? 20000 : 15000;
+  const response=await fetch(url.href,{method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(timeout),headers:{'User-Agent':'PokupkiPersonal/1.0 (+catalog indexing; no login)','Accept':'application/json,text/html,application/ld+json',...(body?{'Content-Type':'application/json'}:{}),...(url.hostname==='magnit.ru'&&url.pathname.startsWith('/webgate/')?{'X-Device-Platform':'Web','X-Client-Name':'magnit','X-New-Magnit':'true'}:{})}});
+  if(!response.ok) await response.body?.cancel().catch(() => undefined);
   if(response.status>=300 && response.status<400) throw new Error('Источник перенаправляет запрос. Укажите конечный адрес страницы.');
   if([401,403,429].includes(response.status)) throw new Error(`Официальный источник ${url.hostname} ограничил доступ (HTTP ${response.status}). Прежние цены сохранены.`);
   if(missingRobots&&url.pathname==='/robots.txt'&&response.status===404)return '';
   if(!response.ok) throw new Error(`Источник недоступен (HTTP ${response.status})`);
   const reader=response.body?.getReader(); if(!reader) return '';
+  const maxBytes = regionalCatalogs.some(source => source.url === url.href) ? 6_000_000 : 2_500_000;
   const chunks:Uint8Array[]=[];let size=0;
-  while(true) {const chunk=await reader.read();if(chunk.done) break;size+=chunk.value.length;if(size>2500000){await reader.cancel();throw new Error('Страница слишком большая');}chunks.push(chunk.value);}
+  while(true) {const chunk=await reader.read();if(chunk.done) break;size+=chunk.value.length;if(size>maxBytes){await reader.cancel();throw new Error('Страница слишком большая');}chunks.push(chunk.value);}
   const bytes=new Uint8Array(size);let at=0;for(const c of chunks){bytes.set(c,at);at+=c.length;}
   return new TextDecoder().decode(bytes);
 }
@@ -98,7 +101,9 @@ export function parseRegionalPromotions(html:string,pageUrl:string,now=new Date(
  if(!/Для город(?:а|ов):?\s*Нижний Новгород/i.test(plain(description)))throw new Error('Регион каталога не подтверждён: цены не использованы');
  const header=html.match(/<h2\b[^>]*class=["'][^"']*catalog_dates[^"']*["'][^>]*>([\s\S]*?)<\/h2>/i)?.[1];
  const period=header?promotionPeriod(header):null;if(!period)throw new Error('Не удалось прочитать срок акций: цены не использованы');
- const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow'}).format(now);if(period.validTo<today)throw new Error('Каталог акций закончился '+period.validTo+'. Ожидаем новый выпуск; старые цены не участвуют в покупках.');
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow'}).format(now);
+ if(period.validTo<today)throw new Error('Каталог акций закончился '+period.validTo+'. Ожидаем новый выпуск; старые цены не участвуют в покупках.');
+ if(period.validFrom>today)throw new Error('Каталог акций начнёт действовать '+period.validFrom+'. Прежние цены сохранены.');
  const out:CollectedProduct[]=[];
  for(const match of html.matchAll(/<article\b([^>]*)>([\s\S]*?)<\/article>/gi)){
   const key=match[1].match(/id=["'](id_product_\d+)["']/)?.[1];if(!key)continue;const card=match[2],nameBlock=card.match(/<div\b[^>]*class=["']product__name["'][^>]*>([\s\S]*?)<\/div>/);

@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect, useRef, useCallback, type ReactNode, type FormEvent } from 'react';
 import { ShoppingBasket, ClipboardList, CalendarDays, Store, ChefHat, Users, PieChart, Settings, Search, Plus, ArrowUpRight, ArrowLeft, Star, Check, Trash2, Copy, MapPin, Leaf, ChevronLeft, ChevronRight, X, Download, RefreshCw, WifiOff, CheckCircle2, Mic, ScanLine, Flag, Minus, ExternalLink, Pencil, Archive, Menu, Sun, Moon, Link as LinkIcon, Clock, Heart, ShieldCheck } from 'lucide-react';
-import { type State, type ShoppingList, type Item, type Recipe, type Product, type Source, categories, categoryEmoji, stores, money, listTotal, normalizedName } from '../lib/model';
+import { type State, type ShoppingList, type Item, type Recipe, type Product, type Source, categories, categoryEmoji, stores, money, listTotal, normalizedName, catalogRefreshIntervalMs, catalogSyncLeaseMs } from '../lib/model';
 
 import WeeklyPlanner from './weekly-planner';
 
@@ -37,8 +37,18 @@ export default function ShoppingApp({initial}:{initial:State}){
   useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(''),4500);return()=>clearTimeout(timer);},[toast]);
   useEffect(()=>{const theme=state.profile.theme;document.documentElement.dataset.theme=theme==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):theme;},[state.profile.theme]);
   useEffect(()=>{const online=()=>{setOffline(false);refresh().catch(()=>setOffline(true));},off=()=>setOffline(true);window.addEventListener('online',online);window.addEventListener('offline',off);const timer=setInterval(()=>{if(!document.hidden&&!running.current)refresh().catch(()=>setOffline(true));},20000);const join=location.hash.startsWith('#join=')?location.hash.slice(6):null;if(join)setModal({kind:'join',token:join});const install=(event:Event)=>{event.preventDefault();setInstallPrompt(event);};window.addEventListener('beforeinstallprompt',install);if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});return()=>{clearInterval(timer);window.removeEventListener('online',online);window.removeEventListener('offline',off);window.removeEventListener('beforeinstallprompt',install);};},[]);
-  async function syncCatalog(automatic=false){if(syncingSources.current)return;syncingSources.current=true;let success=0;try{for(const source of state.sources.filter(s=>s.enabled)){if(automatic&&source.status!=='error'&&source.lastAttempt&&Date.now()-Date.parse(source.lastAttempt)<6*3600000)continue;const response=await fetch('/api/app',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'sync',sourceId:source.id,automatic})});if(response.ok)success++;}await refresh();if(!automatic)notify(success?'Источники проверены. Статус обновления — ниже.':'Источники пока не подключены');}catch{notify('Не удалось проверить каталоги');}finally{syncingSources.current=false;}}
-  useEffect(()=>{if(page==='catalog')void syncCatalog(true);},[page]);
+  async function syncCatalog(automatic=false){if(syncingSources.current)return;syncingSources.current=true;let success=0;try{for(const source of state.sources.filter(s=>s.enabled)){const cooldown = source.status === 'syncing' ? catalogSyncLeaseMs : catalogRefreshIntervalMs;if(automatic&&source.status!=='continuing'&&source.lastAttempt&&Date.now()-Date.parse(source.lastAttempt)<cooldown)continue;const response=await fetch('/api/app',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'sync',sourceId:source.id,automatic})});if(response.ok)success++;}await refresh();if(!automatic)notify(success?'Источники проверены. Статус обновления — ниже.':'Источники пока не подключены');}catch{notify('Не удалось проверить каталоги');}finally{syncingSources.current=false;}}
+  useEffect(() => {
+    if (page === 'catalog') void syncCatalog(true);
+  }, [page]);
+  useEffect(() => {
+    if (page !== 'catalog') return;
+    const runningSources = state.sources.filter(source => source.enabled && (source.status === 'continuing' || source.status === 'syncing'));
+    if (!runningSources.length) return;
+    const continuing = runningSources.some(source => source.status === 'continuing');
+    const timer = setTimeout(() => void syncCatalog(true), continuing ? 1000 : 5000);
+    return () => clearTimeout(timer);
+  }, [page, state.sources]);
   async function copyText(text:string){try{await navigator.clipboard.writeText(text);notify('Скопировано');}catch{notify('Копирование недоступно в этом браузере');}}
   async function exportFile(){try{const response=await fetch('/api/planner',{cache:'no-store'});if(!response.ok)throw new Error();const planner=await response.json();const blob=new Blob([JSON.stringify({...state,planner},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='family_menu-'+today+'.json';a.click();URL.revokeObjectURL(url);}catch{notify('Не удалось скачать данные. Проверьте подключение.');}}
   function recipeFavorite(recipe:Recipe){void run({action:'profile',recipeFavorites:favorites.includes(recipe.id)?favorites.filter(id=>id!==recipe.id):[...favorites,recipe.id]});}

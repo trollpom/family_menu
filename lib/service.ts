@@ -1,9 +1,10 @@
-import { and, eq, inArray, or, sql, desc } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, ne, or, sql, desc } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '../db';
 import * as t from '../db/schema';
-import { builtinRecipes, type State, type Recipe } from './model';
-import { collect, validateSourceUrl, download, robotsAllows } from './collector';
+import { builtinRecipes, catalogRefreshIntervalMs, catalogSyncLeaseMs, type State, type Recipe } from './model';
+import { collect, validateSourceUrl, download, robotsAllows, type CollectedProduct } from './collector';
+import { catalogLease, saveCatalogBatch } from './catalog-storage';
 import { advanceSmartCatalog, type SmartSnapshot } from './smart-catalog';
 import { advanceSparSearch, type SparSnapshot } from './spar-search';
 import { advanceMagnitCatalog, type MagnitSnapshot } from './magnit-catalog';
@@ -39,36 +40,98 @@ export async function getState(user:ChatGPTUser):Promise<State> {
   const [profile,itemRows,memberRows,sourceRows,productRows,ownRecipes]=await Promise.all([db.select().from(t.profiles).where(eq(t.profiles.id,user.userId)),listIds.length?db.select().from(t.items).where(and(inArray(t.items.listId,listIds),eq(t.items.deleted,0))):Promise.resolve([]),accessibleGroups.length?db.select().from(t.members).where(inArray(t.members.groupId,accessibleGroups)):Promise.resolve([]),db.select().from(t.sources).where(or(eq(t.sources.owner,user.userId),eq(t.sources.owner,SHARED_CATALOG_OWNER))),db.select().from(t.products).where(or(eq(t.products.owner,user.userId),eq(t.products.owner,SHARED_CATALOG_OWNER))),db.select().from(t.recipes).where(eq(t.recipes.owner,user.userId))]);
   return {profile:profile[0],lists:listRows.map(l=>({...l,role:l.owner===user.userId?'owner':memberships.find(m=>m.groupId===l.groupId)?.role})),items:itemRows,groups:groupRows.map(g=>({...g,role:g.owner===user.userId?'owner':memberships.find(m=>m.groupId===g.id)?.role,members:memberRows.filter(m=>m.groupId===g.id)})),sources:sourceRows,products:productRows,recipes:[...builtinRecipes,...ownRecipes.map(r=>({...JSON.parse(r.data),id:r.id,own:true}) as Recipe)],syncedAt:now()};
 }
-export async function syncSource(sourceId:string,userId:string,automatic=false) {
-  const db=getDb();const source=(await db.select().from(t.sources).where(and(eq(t.sources.id,sourceId),or(eq(t.sources.owner,userId),eq(t.sources.owner,SHARED_CATALOG_OWNER)))))[0];if(!source||!source.enabled)throw new AppError('Источник не найден',404);
-  const resumable=['smart','spar','magnit'].includes(source.store)&&!!officialSource(source.url,source.store),threshold=Date.now()-(automatic?6*3600000:60000);
-  const resumableLease=resumable?or(eq(t.sources.status,'continuing'),and(eq(t.sources.status,'syncing'),sql`${t.sources.lastAttempt} < ${new Date(Date.now()-120000).toISOString()}`)):sql`0`;
-  const acquired=await db.update(t.sources).set({lastAttempt:now(),status:'syncing',message:'Обновляем каталог…'}).where(and(eq(t.sources.id,source.id),or(sql`${t.sources.lastAttempt} is null`,sql`${t.sources.lastAttempt} < ${new Date(threshold).toISOString()}`,resumableLease))).returning();
-  if(!acquired.length)return {message:'Каталог уже обновляется или недавно проверен'};
-  let completedDetails='',savedJob:typeof t.catalogJobs.$inferSelect|undefined;
-  try{let rows;
-    if(resumable){
-      savedJob=(await db.select().from(t.catalogJobs).where(eq(t.catalogJobs.sourceId,source.id)))[0];
-      const previous=savedJob?JSON.parse(savedJob.data):undefined;
-      const result=source.store==='spar'?await advanceSparSearch(download,robotsAllows,previous as SparSnapshot|undefined):source.store==='magnit'?await advanceMagnitCatalog((u,body)=>download(u,false,body),robotsAllows,previous as MagnitSnapshot|undefined):await advanceSmartCatalog((u,body)=>download(u,false,body),robotsAllows,previous as SmartSnapshot|undefined);
-      const label=source.store==='spar'?'SPAR · поиск всех ингредиентов':source.store==='magnit'?'Магнит · полный каталог, Ленина, 50':'Смарт · полный каталог, Федосеенко, 44А';
-      if(!result.done){const snapshot={...result.snapshot,failures:0},message=`${label}: просмотрено ${snapshot.scanned} товаров; страниц в очереди: ${snapshot.pending.length}. Прежние цены действуют до завершения.`;
-        await db.batch([db.insert(t.catalogJobs).values({sourceId:source.id,data:JSON.stringify(snapshot),startedAt:snapshot.startedAt,updatedAt:now()}).onConflictDoUpdate({target:t.catalogJobs.sourceId,set:{data:JSON.stringify(snapshot),updatedAt:now()}}),db.update(t.sources).set({status:'continuing',message}).where(eq(t.sources.id,source.id))]);return {message,continuing:true};}
-      rows=result.products;completedDetails=` · ${label}. Просмотрено: ${result.snapshot.scanned}; страниц: ${result.snapshot.calls}${result.snapshot.kind==='smart-v2'?`; категорий: ${Object.keys(result.snapshot.categories).length}`:''}${'catalogChanges' in result.snapshot&&result.snapshot.catalogChanges?`; обновлений ассортимента при чтении: ${result.snapshot.catalogChanges}`:''}`;
-    }else rows=await collect(source.store,source.url);
-    const updatedAt=now();const hashes=await Promise.all(rows.map(p=>hash(p.url+'|'+p.name)));
-    const values=rows.map((p,index)=>({id:source.id+':'+hashes[index],owner:source.owner,sourceId:source.id,store:source.store,city:(officialSource(source.url,source.store)||regionalSource(source.url,source.store))?.city||source.city,...p,updatedAt}));
-    const fields=['name','price','unit','barcode','image','url','category','foodId','packQuantity','regularPrice','minPacks','minQuantity','quantityStep','loyaltyRequired','validFrom','validTo','priceKind','regionVerified','updatedAt'] as const;
-    const patch=Object.fromEntries(fields.map(k=>[k,sql.raw('excluded.'+t.products[k].name)]));const ops:any[]=[];
-    for(let i=0;i<values.length;i+=3)ops.push(db.insert(t.products).values(values.slice(i,i+3)).onConflictDoUpdate({target:t.products.id,set:patch}));
-    if(resumable)ops.push(db.delete(t.catalogJobs).where(eq(t.catalogJobs.sourceId,source.id)));
-    ops.push(db.delete(t.products).where(and(eq(t.products.sourceId,source.id),sql`${t.products.updatedAt} <> ${updatedAt}`)),db.update(t.sources).set({lastSuccess:updatedAt,status:'ok',message:`Обновлено товаров: ${rows.length}${completedDetails}`}).where(eq(t.sources.id,source.id)));await db.batch(ops as any);return {message:`Каталог обновлён: ${rows.length} товаров`};
-  }catch(error){const message=error instanceof Error?error.message:'Не удалось обновить каталог';
-    const temporary=error instanceof Error&&(/Timeout|Abort|timed out|HTTP 50[0234]/i.test(error.name+' '+error.message));
-    const previous=savedJob?JSON.parse(savedJob.data):null,failures=Number(previous?.failures||0)+1,continuing=!!previous&&temporary&&failures<=2;
-    const ops:any[]=[db.update(t.sources).set({status:continuing?'continuing':'error',message:(message+(previous?' Прогресс загрузки и прежние цены сохранены.':'')).slice(0,350)}).where(eq(t.sources.id,source.id))];
-    if(previous)ops.push(db.update(t.catalogJobs).set({data:JSON.stringify({...previous,failures}),updatedAt:now()}).where(eq(t.catalogJobs.sourceId,source.id)));
-    await db.batch(ops as any);return {message,...(continuing?{continuing:true}:{})};}
+type CatalogSnapshot = SparSnapshot | MagnitSnapshot | SmartSnapshot;
+const catalogLabels = {
+  spar: 'SPAR · поиск по ингредиентам',
+  magnit: 'Магнит · каталог, Ленина, 50',
+  smart: 'Смарт · каталог, Федосеенко, 44А',
+};
+const alreadySyncing = { message: 'Каталог уже обновляется или недавно проверен' };
+
+export async function syncSource(sourceId: string, userId: string, automatic = false) {
+  const db = getDb();
+  const [source] = await db.select().from(t.sources).where(and(
+    eq(t.sources.id, sourceId), or(eq(t.sources.owner, userId), eq(t.sources.owner, SHARED_CATALOG_OWNER)),
+  ));
+  if (!source?.enabled) throw new AppError('Источник не найден', 404);
+  const official = officialSource(source.url, source.store);
+  const resumable = official && (source.store === 'spar' || source.store === 'magnit' || source.store === 'smart');
+  const attempt = now();
+  const cooldown = new Date(Date.now() - (automatic ? catalogRefreshIntervalMs : 60000)).toISOString();
+  const expiredLease = new Date(Date.now() - catalogSyncLeaseMs).toISOString();
+  const [acquired] = await db.update(t.sources).set({
+    lastAttempt: attempt, status: 'syncing', message: 'Обновляем каталог…',
+  }).where(and(eq(t.sources.id, source.id), eq(t.sources.enabled, 1), or(
+    and(eq(t.sources.status, 'syncing'), lt(t.sources.lastAttempt, expiredLease)),
+    and(ne(t.sources.status, 'syncing'), or(isNull(t.sources.lastAttempt), lt(t.sources.lastAttempt, cooldown),
+      resumable ? eq(t.sources.status, 'continuing') : undefined)),
+  ))).returning({ id: t.sources.id });
+  if (!acquired) return alreadySyncing;
+
+  let previous: CatalogSnapshot | undefined;
+  try {
+    let rows: CollectedProduct[];
+    let checkpoint = { data: '{}', startedAt: attempt, reset: true };
+    let finish = true;
+    let message = '';
+    if (resumable) {
+      const [savedJob] = await db.select().from(t.catalogJobs).where(eq(t.catalogJobs.sourceId, source.id));
+      if (savedJob) {
+        try { previous = JSON.parse(savedJob.data) ?? undefined; } catch { /* Start a new download. */ }
+      }
+      const legacyRows = previous?.products ?? [];
+      const progress = previous && { ...previous, products: [], hasStagedProducts: previous.hasStagedProducts || legacyRows.length > 0 };
+      const request = (url: URL, body?: Record<string, unknown>) => download(url, false, body);
+      const result = source.store === 'spar'
+        ? await advanceSparSearch(download, robotsAllows, progress as SparSnapshot | undefined)
+        : source.store === 'magnit'
+          ? await advanceMagnitCatalog(request, robotsAllows, progress as MagnitSnapshot | undefined)
+          : await advanceSmartCatalog(request, robotsAllows, progress as SmartSnapshot | undefined, progress ? 2 : 0);
+      const snapshot = result.snapshot;
+      const resumed = previous?.kind === snapshot.kind && previous.startedAt === snapshot.startedAt;
+      rows = resumed ? [...legacyRows, ...snapshot.products] : snapshot.products;
+      checkpoint = {
+        data: JSON.stringify({ ...snapshot, products: [], failures: 0, hasStagedProducts: !!snapshot.hasStagedProducts || rows.length > 0 }),
+        startedAt: snapshot.startedAt,
+        reset: !resumed,
+      };
+      finish = result.done;
+      const label = catalogLabels[source.store as keyof typeof catalogLabels];
+      message = finish
+        ? ` · ${label}. Просмотрено: ${snapshot.scanned}. Запросов: ${snapshot.calls}.`
+        : `${label}. Просмотрено: ${snapshot.scanned}. Осталось страниц: ${snapshot.pending.length}. Доступна последняя успешная выгрузка.`;
+    } else {
+      rows = await collect(source.store, source.url);
+      if (!rows.length) throw new Error('В источнике нет подтверждённых цен для продуктов меню.');
+    }
+
+    const [saved] = await saveCatalogBatch({
+      source: { ...source, city: (official || regionalSource(source.url, source.store))?.city ?? source.city },
+      attempt,
+      rows: await Promise.all(rows.map(async row => ({ ...row, id: `${source.id}:${await hash(row.url + '|' + row.name)}` }))),
+      checkpoint,
+      finish,
+      message,
+    });
+    return saved ? { message: saved.message, ...(!finish ? { continuing: true } : {}) } : alreadySyncing;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Не удалось обновить каталог';
+    const temporary = error instanceof Error && /Timeout|Abort|timed out|fetch failed|HTTP 50[0234]/i.test(error.name + ' ' + message);
+    const failures = (previous?.failures ?? 0) + 1;
+    const continuing = !!previous && temporary && failures <= 2;
+    const lease = catalogLease(source.id, attempt);
+    const failSource = db.update(t.sources).set({
+      status: continuing ? 'continuing' : 'error',
+      message: (message + (previous ? ' Прогресс загрузки и прежние цены сохранены.' : '')).slice(0, 350),
+    }).where(lease);
+    if (previous) {
+      const failJob = db.update(t.catalogJobs).set({
+        data: sql`json_set(${t.catalogJobs.data}, '$.failures', ${failures})`, updatedAt: now(),
+      }).where(and(eq(t.catalogJobs.sourceId, source.id), sql`exists (select 1 from ${t.sources} where ${lease})`));
+      await db.batch([failJob, failSource]);
+    } else await failSource;
+    return { message, ...(continuing ? { continuing: true } : {}) };
+  }
 }
 export async function act(user:ChatGPTUser,input:Record<string,unknown>):Promise<Record<string,unknown>> {
   const db=getDb(),userId=user.userId;

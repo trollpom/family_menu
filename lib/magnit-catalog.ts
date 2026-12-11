@@ -40,7 +40,7 @@ export function parseMagnitCatalogPage(data:any,offset:number,now=new Date()):{p
  }
  return {products,total:p.totalCount,rawCount:data.items.length,signature:JSON.stringify(data.items.map((i:any)=>i.id)),nextOffset:p.hasMore?p.nextOffset:null};
 }
-export type MagnitSnapshot={kind:'magnit-v2';startedAt:string;robots:string;context:ReturnType<typeof verifyMagnitStore>;calls:number;scanned:number;total:number|null;catalogChanges:number;pending:{offset:number}[];signatures:string[];products:CollectedProduct[];failures?:number};
+export type MagnitSnapshot={kind:'magnit-v2';startedAt:string;robots:string;context:ReturnType<typeof verifyMagnitStore>;calls:number;scanned:number;total:number|null;catalogChanges:number;pending:{offset:number}[];signatures:string[];products:CollectedProduct[];hasStagedProducts?:boolean;failures?:number};
 export async function advanceMagnitCatalog(request:(url:URL,body?:Record<string,unknown>)=>Promise<string>,robotsAllows:(robots:string,path:string)=>boolean,snapshot?:MagnitSnapshot,pageBudget=4):Promise<{snapshot:MagnitSnapshot;done:boolean;products:CollectedProduct[]}>{
  const base=new URL(MAGNIT_BASE);let state=snapshot;
  if(state&&(state.kind!=='magnit-v2'||Date.now()-Date.parse(state.startedAt)>2*3600000))state=undefined;
@@ -64,7 +64,7 @@ export async function advanceMagnitCatalog(request:(url:URL,body?:Record<string,
  state.products=[...new Map(state.products.map(p=>[p.url,p])).values()];
  if(JSON.stringify(state).length>20000000)throw new Error('Выгрузка Магнита превышает безопасный размер.');
  const done=state.pending.length===0;
- if(done&&!state.products.length)throw new Error('Магнит не вернул доступных товаров. Прежние цены сохранены.');
+ if(done&&!state.products.length&&!state.hasStagedProducts)throw new Error('Магнит не вернул доступных товаров. Прежние цены сохранены.');
  // A resumed draft may predate a food-matching correction. Reclassify at
  // completion so old pages receive the same rules as newly downloaded ones.
  if(done)state.products=state.products.map(product=>{const mapped=matchCatalogFood(product.name,product.unit);return {...product,foodId:mapped?.foodId??null,packQuantity:mapped?.packQuantity??null,category:mapped?foodMap.get(mapped.foodId)!.category:'Каталог Магнит'};});

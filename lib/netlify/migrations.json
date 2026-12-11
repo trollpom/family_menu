@@ -22,5 +22,9 @@
   {
     "name": "0005_gigantic_secret_warriors.sql",
     "sql": "CREATE TABLE `catalog_jobs` (\n\t`source_id` text PRIMARY KEY NOT NULL,\n\t`data` text NOT NULL,\n\t`started_at` text NOT NULL,\n\t`updated_at` text NOT NULL,\n\tFOREIGN KEY (`source_id`) REFERENCES `sources`(`id`) ON UPDATE no action ON DELETE no action\n);\n"
+  },
+  {
+    "name": "0006_catalog_job_parts.sql",
+    "sql": "CREATE TABLE `catalog_job_parts` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\n\t`source_id` text NOT NULL,\n\t`data` text NOT NULL,\n\tFOREIGN KEY (`source_id`) REFERENCES `catalog_jobs`(`source_id`) ON UPDATE no action ON DELETE cascade\n);\n--> statement-breakpoint\nCREATE INDEX `catalog_job_parts_source` ON `catalog_job_parts` (`source_id`,`id`);--> statement-breakpoint\nCREATE INDEX `products_source_version` ON `products` (`source_id`,`updated_at`);"
   }
 ]

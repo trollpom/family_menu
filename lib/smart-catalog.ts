@@ -48,7 +48,7 @@ export function verifySmartContext(territories:unknown,stores:unknown):SmartCont
  return {territory:SMART_TERRITORY,store:SMART_STORE,city:NN,address:store.Адрес};
 }
 function checkContext(context:SmartContext){if(context.territory!==SMART_TERRITORY||context.store!==SMART_STORE||context.city!==NN||context.address!=='Федосеенко, 44А')throw new Error('Регион Smart не подтверждён.');}
-export function parseSmartCatalogPage(value:unknown,category:string,context:SmartContext,categoryNames:Record<string,string>=categories,includeUnmapped=false):{products:CollectedProduct[];pageCount:number;rawCount:number}{
+export function parseSmartCatalogPage(value:unknown,category:string,context:SmartContext,categoryNames:Record<string,string>=categories,includeUnmapped=false):{products:CollectedProduct[];pageCount:number;rawCount:number;signature:string}{
  checkContext(context);if(!Object.hasOwn(categoryNames,category))throw new Error('Неизвестная категория Smart.');
  const d=successful(value);if(!Number.isInteger(d.PageCount)||d.PageCount<0||d.PageCount>maxPages)return failure();
  const rows=table(value,'Товары');if(rows.length>pageSize||d.PageCount===0&&rows.length)return failure();
@@ -69,9 +69,9 @@ export function parseSmartCatalogPage(value:unknown,category:string,context:Smar
   // it is not evidence of a minimum weight, pack count or purchase step.
   products.push({name,price,regularPrice:null,unit,barcode:null,image:null,url:new URL('product/'+row.Артикул,SMART_BASE).href,category:mapped?foodMap.get(mapped.foodId)!.category:categoryNames[category],foodId:mapped?.foodId??null,packQuantity:mapped?.packQuantity??null,minPacks:1,minQuantity:null,quantityStep:null,loyaltyRequired:0,validFrom:null,validTo:null,priceKind:'official-catalog',regionVerified:1});
  }
- return {products,pageCount:d.PageCount,rawCount:rows.length};
+ return {products,pageCount:d.PageCount,rawCount:rows.length,signature:JSON.stringify(rows.map(row=>row.Артикул))};
 }
-export type SmartSnapshot={kind:'smart-v2';context:SmartContext;robots:string;startedAt:string;calls:number;scanned:number;categories:Record<string,string>;pending:{category:string;page:number}[];pageCounts:Record<string,number>;received:Record<string,number>;products:CollectedProduct[];failures?:number};
+export type SmartSnapshot={kind:'smart-v2';context:SmartContext;robots:string;startedAt:string;calls:number;scanned:number;categories:Record<string,string>;pending:{category:string;page:number}[];pageCounts:Record<string,number>;received:Record<string,number>;signatures?:Record<string,string[]>;products:CollectedProduct[];hasStagedProducts?:boolean;failures?:number};
 export async function advanceSmartCatalog(request:(url:URL,body?:Record<string,unknown>)=>Promise<string>,robotsAllows:(robots:string,path:string)=>boolean,snapshot?:SmartSnapshot,pageBudget=4):Promise<{snapshot:SmartSnapshot;done:boolean;products:CollectedProduct[]}>{
  const base=new URL(SMART_BASE),pause=()=>new Promise(resolve=>setTimeout(resolve,2000));
  let state=snapshot;
@@ -86,13 +86,13 @@ export async function advanceSmartCatalog(request:(url:URL,body?:Record<string,u
   const [territories,stores]=await Promise.all([read(api+'getTerritoriesIndividuals/?fromSite'),read(api+'getStores/1/1/1?noauth')]);
   const context=verifySmartContext(territories,stores);
   await pause();
-  const groupResponse=await read(api+'getCatalogGroups/1/1/1?noauth',{'ТипДоставки':'БезДоставки'}),groups=table(groupResponse,'ГруппыКатегорий');
-  for(const id of smartCategories){const matches=groups.filter(r=>r.Код===id&&r.ТипГруппы==='catalog');if(matches.length!==1||matches[0].Наименование.trim()!==categories[id])throw new Error('Структура категорий Smart изменилась. Прежние цены сохранены.');}
+  const groupResponse=await read(api+'getCatalogGroups/1/1/1?noauth',{'ТипДоставки':'БезДоставки'});
   const allCategories=smartLeafCategories(groupResponse);
   state={kind:'smart-v2',context,robots,startedAt:new Date().toISOString(),calls,scanned:0,categories:allCategories,pending:Object.keys(allCategories).map(category=>({category,page:1})),pageCounts:{},received:{},products:[]};
  }
  // Store the draft between short requests. Only the complete snapshot is
  // promoted to products/lastSuccess by service.ts; private lists are untouched.
+ const signatures=state.signatures??={};
  let processed=0;
  while(state.pending.length&&processed<pageBudget){
   await pause();const tasks=state.pending.slice(0,Math.min(2,pageBudget-processed));
@@ -105,13 +105,16 @@ export async function advanceSmartCatalog(request:(url:URL,body?:Record<string,u
    if(page.page===1){state.pageCounts[page.category]=page.pageCount;for(let n=2;n<=page.pageCount;n++)state.pending.push({category:page.category,page:n});if(calls+state.pending.length>maxRequests)throw new Error('Каталог Smart превышает безопасный объём обновления. Прежние цены сохранены.');}
    else if(state.pageCounts[page.category]!==page.pageCount)throw new Error('Во время чтения состав каталога Smart изменился. Прежние цены сохранены.');
    if(page.pageCount>page.page&&page.rawCount!==pageSize||page.pageCount>0&&page.rawCount===0)throw new Error('Smart вернул неполную страницу каталога. Прежние цены сохранены.');
+   const seen=signatures[page.category]??=[];
+   if(page.rawCount&&seen.includes(page.signature))throw new Error('Smart повторил страницу каталога. Прежние цены сохранены.');
+   if(page.rawCount)seen.push(page.signature);
    state.received[page.category]=(state.received[page.category]||0)+1;state.scanned+=page.rawCount;state.products.push(...page.products);
   }
  }
  state.calls=calls;state.products=[...new Map(state.products.map(row=>[row.url,row])).values()];
  if(JSON.stringify(state).length>20000000)throw new Error('Черновая выгрузка Smart превышает безопасный размер. Прежние цены сохранены.');
  const done=state.pending.length===0;
- if(done){for(const id of Object.keys(state.categories))if(state.received[id]!==Math.max(1,state.pageCounts[id]||0))throw new Error('Не все страницы Smart были прочитаны. Прежние цены сохранены.');if(!state.products.length)throw new Error('Каталог Smart не вернул товаров для Нижнего Новгорода. Прежние цены сохранены.');}
+ if(done){for(const id of Object.keys(state.categories))if(state.received[id]!==Math.max(1,state.pageCounts[id]||0))throw new Error('Не все страницы Smart были прочитаны. Прежние цены сохранены.');if(!state.products.length&&!state.hasStagedProducts)throw new Error('Каталог Smart не вернул товаров для Нижнего Новгорода. Прежние цены сохранены.');}
  return {snapshot:state,done,products:done?state.products:[]};
 }
 export async function collectSmartCatalog(request:(url:URL,body?:Record<string,unknown>)=>Promise<string>,robotsAllows:(robots:string,path:string)=>boolean):Promise<CollectedProduct[]>{let snapshot:SmartSnapshot|undefined;for(;;){const result=await advanceSmartCatalog(request,robotsAllows,snapshot,4);if(result.done)return result.products;snapshot=result.snapshot;}}

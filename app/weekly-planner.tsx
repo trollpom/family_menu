@@ -4,7 +4,7 @@ import { Sparkles, Users, ChefHat, ShoppingBasket, Settings2, Check, X, Plus, Tr
 import { foods, foodMap, mealTypes, mealNames, dietNames, allergenNames, defaultFamily, familySchema, addDays, type PlannerState, type FamilyProfile, type SavedPlan, type MealSlot, type Basket } from '../lib/meal-model';
 import { offerOrigin, sourceOrigin } from '../lib/catalog-prices';
 import { makeBasket, basketQuoteMatrix } from '../lib/meal-engine';
-import { stores, money } from '../lib/model';
+import { stores, money, catalogRefreshIntervalMs, catalogSyncLeaseMs } from '../lib/model';
 const dateToday=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow'}).format(new Date());
 const dateLabel=(d:string)=>new Date(d+'T12:00:00Z').toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
 const qty=(n:number)=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(n);
@@ -35,8 +35,20 @@ function OfferForm({city,busy,onSave}:{city:string;busy:boolean;onSave:(v:Record
 export default function WeeklyPlanner({city,onOpenList}:{city:string;onOpenList:(id:string)=>Promise<void>}){
  const [state,setState]=useState<PlannerState|null>(null),[active,setActive]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[modal,setModal]=useState<string|null>(null),[start,setStart]=useState(dateToday),[mode,setMode]=useState<'deepseek'|'local'>('deepseek'),[working,setWorking]=useState('');const running=useRef(false),pricing=useRef(false),[pricingBusy,setPricingBusy]=useState(false),selected=useRef('');selected.current=active;
  async function refresh(){const r=await fetch('/api/planner',{cache:'no-store'}),v=await r.json() as PlannerState&{error?:string};if(!r.ok)throw new Error(v.error||'Не удалось загрузить');setState(v);if(!selected.current&&v.plans[0])setActive(v.plans[0].id);return v as PlannerState;}
- useEffect(()=>{void refresh().then(s=>{if(s.sources.some(source=>source.id.startsWith('nn-')&&(source.status==='waiting'||!source.lastSuccess||Date.now()-Date.parse(source.lastSuccess)>6*3600000)))void run({action:'refreshPrices',automatic:true});}).catch(e=>setError(e.message));},[]);
- useEffect(()=>{if(!state||busy||pricingBusy)return;const selectedSources=state.sources.filter(s=>!state.family||state.family.profile.stores.includes(s.store));const continuing=selectedSources.some(s=>s.status==='continuing'),syncing=selectedSources.some(s=>s.status==='syncing');if(!continuing&&!syncing)return;const timer=setTimeout(()=>{if(continuing)void run({action:'refreshPrices',automatic:true});else void refresh().catch(e=>setError(e.message));},continuing?1000:5000);return ()=>clearTimeout(timer);},[state,busy,pricingBusy]);
+ useEffect(()=>{void refresh().then(s=>{if(s.sources.some(source=>source.id.startsWith('nn-')&&(source.status==='waiting'||!source.lastSuccess||Date.now()-Date.parse(source.lastSuccess)>catalogRefreshIntervalMs)))void run({action:'refreshPrices',automatic:true});}).catch(e=>setError(e.message));},[]);
+ useEffect(() => {
+  if (!state || busy || pricingBusy) return;
+  const selectedSources = state.sources.filter(source => !state.family || state.family.profile.stores.includes(source.store));
+  const continuing = selectedSources.some(source => source.status === 'continuing');
+  const syncing = selectedSources.filter(source => source.status === 'syncing');
+  if (!continuing && !syncing.length) return;
+  const timer = setTimeout(() => {
+   const expired = syncing.some(source => source.lastAttempt && Date.now() - Date.parse(source.lastAttempt) >= catalogSyncLeaseMs);
+   if (continuing || expired) void run({ action: 'refreshPrices', automatic: true });
+   else void refresh().catch(error => setError(error.message));
+  }, continuing ? 1000 : 5000);
+  return () => clearTimeout(timer);
+ }, [state, busy, pricingBusy]);
  async function automaticPrices(){if(pricing.current)return;pricing.current=true;setPricingBusy(true);try{const response=await fetch('/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'refreshPrices',automatic:true})});const value=await response.json() as {error?:string};if(!response.ok)throw new Error(value.error||'Не удалось обновить цены');await refresh();}catch(error){setError(error instanceof Error?error.message:'Не удалось обновить цены');}finally{pricing.current=false;setPricingBusy(false);}}
  async function run(input:Record<string,unknown>){if(input.action==='refreshPrices'&&input.automatic===true){await automaticPrices();return null;}if(running.current)return null;running.current=true;setBusy(true);setWorking(String(input.action));setError('');setMessage('');try{const r=await fetch('/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)}),v=await r.json() as {error?:string;id?:string;message?:string};if(!r.ok){if(r.status===409)await refresh();throw new Error(v.error||'Не удалось выполнить действие');}await refresh();if(v.message)setMessage(v.message);return v as {id?:string;message?:string};}catch(e){setError(e instanceof Error?e.message:'Не удалось сохранить');return null;}finally{setBusy(false);running.current=false;}}
  const plan=state?.plans.find(p=>p.id===active)||null,basket=plan?makeBasket(plan.data,state?.offers||[]):null,canEdit=plan?.status==='draft',slot=modal?.startsWith('recipe:')?plan?.data.slots.find(s=>s.id===modal.slice(7)):null,group=slot?plan?.data.groups.find(g=>g.id===slot.groupId):null;

@@ -47,6 +47,11 @@ export const sources = sqliteTable('sources', {
 });
 // Resumable public catalogue draft, isolated from personal shopping lists.
 export const catalogJobs=sqliteTable('catalog_jobs',{sourceId:text('source_id').primaryKey().references(()=>sources.id),data:text('data').notNull(),startedAt:text('started_at').notNull(),updatedAt:text('updated_at').notNull()});
+export const catalogJobParts = sqliteTable('catalog_job_parts', {
+  id: integer('id').primaryKey({autoIncrement:true}),
+  sourceId: text('source_id').notNull().references(() => catalogJobs.sourceId, {onDelete:'cascade'}),
+  data: text('data').notNull(),
+}, (t) => [index('catalog_job_parts_source').on(t.sourceId, t.id)]);
 
 export const products = sqliteTable('products', {
   id: text('id').primaryKey(), owner: text('owner').notNull(), sourceId: text('source_id').notNull().references(() => sources.id),
@@ -57,7 +62,7 @@ export const products = sqliteTable('products', {
   minQuantity: real('min_quantity'), quantityStep: real('quantity_step'),
   loyaltyRequired: integer('loyalty_required').notNull().default(0), validFrom: text('valid_from'), validTo: text('valid_to'),
   priceKind: text('price_kind').notNull().default('catalog'), regionVerified: integer('region_verified').notNull().default(0),
-}, (t) => [index('products_owner').on(t.owner)]);
+}, (t) => [index('products_owner').on(t.owner), index('products_source_version').on(t.sourceId, t.updatedAt)]);
 
 export const familySettings = sqliteTable('family_settings', {
   owner: text('owner').primaryKey(), data: text('data').notNull(), revision: integer('revision').notNull().default(0), updatedAt: text('updated_at').notNull(),
