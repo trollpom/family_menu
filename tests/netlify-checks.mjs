@@ -78,15 +78,29 @@ try {
     assert.equal((await session.exports.POST(new Request('https://app.example/api/session',{method:'POST',headers:{origin:'https://evil.example','content-type':'application/x-www-form-urlencoded'},body:'password=x'}))).status,403);
     const response=await session.exports.POST(new Request('https://app.example/api/session',{method:'POST',headers:{origin:'https://app.example','content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({password:process.env.APP_PASSWORD})}));
     assert.equal(response.status,303);assert.equal(response.headers.get('location'),'/');assert.match(response.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Strict/);
+    let catalogOwner = null;
+    const refreshModes = [];
+    const catalogSource = { id: 'nn-test', owner: 'site-catalog', enabled: 1 };
     const catalog={exports:{}};new Function('require','module','exports',compile('app/api/catalog-refresh/route.ts'))(name=>{
       if(name==='cloudflare:workers')return {env:{APP_RUNTIME:'netlify'}};
-      if(name==='../../chatgpt-auth')return {getChatGPTUser:async()=>null};
+      if(name==='../../chatgpt-auth')return {getChatGPTUser:async()=>catalogOwner};
       if(name==='../../../lib/request-origin')return originCheck;
       if(name==='../../../lib/catalog-job-auth.mjs')return catalogJobAuth;
+      if(name==='../../../db/schema')return {sources:catalogSource};
+      if(name==='../../../db')return {getDb:()=>({select:()=>({from:()=>({where:async()=>[catalogSource]})})})};
+      if(name==='../../../lib/service')return {SHARED_CATALOG_OWNER:'site-catalog',ensureCatalogSource:async()=>{},syncSource:async(_id,_owner,automatic)=>{refreshModes.push(automatic);return {message:'test'};}};
       if(name==='drizzle-orm')return require(name);
       return {};
     },catalog,catalog.exports);
     assert.equal((await catalog.exports.GET()).status,401);assert.equal((await catalog.exports.POST(new Request('https://app.example/api/catalog-refresh',{method:'POST'}))).status,401,'anonymous refresh cannot touch the database');
+    catalogOwner = { userId: 'netlify-owner' };
+    const manualRequest = origin => new Request('https://app.example/api/catalog-refresh', {
+      method:'POST', headers:{origin,'content-type':'application/json'}, body:JSON.stringify({mode:'manual'}),
+    });
+    assert.equal((await catalog.exports.POST(manualRequest('https://evil.example'))).status,403);
+    assert.equal((await catalog.exports.POST(manualRequest('https://app.example'))).status,200);
+    assert.equal((await catalog.exports.POST(new Request('https://app.example/api/catalog-refresh',{method:'POST'}))).status,200);
+    assert.deepEqual(refreshModes,[false,true]);
   } finally {
     if(oldPassword===undefined)delete process.env.APP_PASSWORD;else process.env.APP_PASSWORD=oldPassword;
     if(oldSecret===undefined)delete process.env.APP_SESSION_SECRET;else process.env.APP_SESSION_SECRET=oldSecret;
