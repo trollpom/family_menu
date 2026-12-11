@@ -14,7 +14,8 @@ export async function POST(request:Request){
   const job=env.APP_RUNTIME==='netlify'&&await verifyCatalogJob(request,process.env.APP_SESSION_SECRET);
   if(env.APP_RUNTIME==='netlify' && !job&&!await getChatGPTUser())return Response.json({error:'Войдите в аккаунт'},{status:401});
   if(!job&&!sameRequestOrigin(request))return Response.json({error:'Запрос отклонён'},{status:403});
-  try{await ensureCatalogSource();const rows=await getDb().select().from(sources).where(and(eq(sources.enabled,1),eq(sources.owner,SHARED_CATALOG_OWNER)));const results=await Promise.all(rows.map(async source=>({sourceId:source.id,...await syncSource(source.id,source.owner,true)})));return Response.json({results},{headers:{'Cache-Control':'private, no-store'}});}catch(error){console.error('catalog refresh failed',error);return Response.json({error:'Обновление не выполнено'},{status:500});}
+  const automatic = new URL(request.url).searchParams.get('mode') !== 'manual';
+  try{await ensureCatalogSource();const rows=await getDb().select().from(sources).where(and(eq(sources.enabled,1),eq(sources.owner,SHARED_CATALOG_OWNER)));const results=await Promise.all(rows.map(async source=>({sourceId:source.id,...await syncSource(source.id,source.owner,automatic)})));return Response.json({results},{headers:{'Cache-Control':'private, no-store'}});}catch(error){console.error('catalog refresh failed',error);return Response.json({error:'Обновление не выполнено'},{status:500});}
 }
 export async function GET() {
   if (env.APP_RUNTIME === 'netlify' && !await getChatGPTUser()) return Response.json({ error: 'Войдите в аккаунт' }, { status: 401 });
