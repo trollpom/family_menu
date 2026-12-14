@@ -1,6 +1,11 @@
 'use client';
 import { useState, useEffect, useRef, type ReactNode } from 'react';
-import { Sparkles, Users, ChefHat, ShoppingBasket, Settings2, Check, X, Plus, Trash2, Clock, ChevronRight, ShieldCheck, RefreshCw, KeyRound, Store, ArrowUpRight } from 'lucide-react';
+import {
+  CalendarDays, Users, ChefHat, ShoppingBasket, Settings2, Check, X, Plus, Trash2,
+  Clock, ChevronRight, ShieldCheck, RefreshCw, KeyRound, Store, ArrowUpRight,
+  ChevronDown, List, Utensils, ClipboardList, CookingPot, RotateCw, ReceiptText,
+} from 'lucide-react';
+import { DishArt } from './dish-art';
 import { foods, foodMap, mealTypes, mealNames, dietNames, allergenNames, defaultFamily, familySchema, addDays, type PlannerState, type FamilyProfile, type SavedPlan, type MealSlot, type Basket } from '../lib/meal-model';
 import { offerOrigin, sourceOrigin } from '../lib/catalog-prices';
 import { makeBasket, basketQuoteMatrix } from '../lib/meal-engine';
@@ -32,7 +37,111 @@ function OfferForm({city,busy,onSave}:{city:string;busy:boolean;onSave:(v:Record
  const [foodId,setFood]=useState('rice');
  return <form className="offer-form" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget),num=(key:string)=>Number(f.get(key)),str=(key:string)=>String(f.get(key)||'').trim();onSave({action:'addOffer',foodId,store:str('store'),city:str('city'),name:str('name'),packQuantity:num('quantity'),price:Math.round(num('price')*100),regularPrice:str('regular')?Math.round(num('regular')*100):null,minPacks:num('min'),loyaltyRequired:f.has('loyalty')?1:0,compositionConfirmed:f.has('composition')?1:0,validFrom:str('from')||null,validTo:str('to')||null,url:str('url')||null});}}><p className="planner-help">Это цена, проверенная вами в магазине или его каталоге. Она действует для расчёта 48 часов с момента ввода. Автоматические региональные источники подключаются отдельно.</p><div className="planner-fields"><label>Ингредиент<select value={foodId} onChange={e=>setFood(e.target.value)}>{foods.map(f=><option value={f.id} key={f.id}>{f.name}</option>)}</select></label><label>Магазин<select name="store">{stores.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label></div><label>Название товара / упаковки<input name="name" required maxLength={200} placeholder="Название на ценнике"/></label><div className="planner-fields"><label>Город<input name="city" defaultValue={city} required maxLength={100}/></label><label>Размер упаковки, {foodMap.get(foodId)?.unit}<input name="quantity" type="number" min="0.1" step="0.1" required/></label><label>Цена упаковки по акции, ₽<input name="price" type="number" min="0.01" step="0.01" required/></label><label>Обычная цена, ₽<input name="regular" type="number" min="0.01" step="0.01"/></label><label>Для акции купить минимум упаковок<input name="min" type="number" min="1" max="50" defaultValue="1" required/></label></div><div className="planner-fields"><label>Акция с<input name="from" type="date"/></label><label>Акция до<input name="to" type="date"/></label></div><label className="check-line"><input name="loyalty" type="checkbox"/>Цена только по карте лояльности</label><label className="check-line"><input name="composition" type="checkbox"/>Проверил состав и следы аллергенов: товар подходит семье</label><label>Ссылка на товар<input name="url" type="url" placeholder="https://..."/></label><button className="primary" disabled={busy}>Сохранить проверенную цену</button></form>;
 }
-export default function WeeklyPlanner({city,onOpenList}:{city:string;onOpenList:(id:string)=>Promise<void>}){
+const weekDays = Array.from({ length: 7 }, (_, index) => index);
+const weekDay = (date: string, weekday: 'long' | 'short') =>
+  new Date(date + 'T12:00:00Z').toLocaleDateString('ru-RU', { weekday, timeZone: 'Europe/Moscow' });
+
+function dateRange(start: string) {
+  const end = addDays(start, 6);
+  const from = start.slice(0, 7) === end.slice(0, 7) ? Number(start.slice(-2)) : dateLabel(start);
+  return from + ' — ' + dateLabel(end);
+}
+
+function Meals({plan, busy, onRecipe, onReplace}: {
+  plan: SavedPlan;
+  busy: boolean;
+  onRecipe: (slot: MealSlot) => void;
+  onReplace: (groupId: string) => void;
+}) {
+  const today = dateToday();
+  const dayDate = (day: number) => addDays(plan.startDate, day);
+  const [day, setDay] = useState(() => weekDays.find(i => dayDate(i) === today) ?? 0);
+  const [showAll, setShowAll] = useState(false);
+
+  return <section className="meals" aria-label="Блюда на неделю">
+    <div className="days-line">
+      <div className="day-picker" role="group" aria-label="День недели">
+        {weekDays.map(i => {
+          const date = dayDate(i);
+          return <button key={date} aria-pressed={!showAll && day === i}
+            aria-label={weekDay(date, 'long') + ', ' + dateLabel(date)} aria-current={date === today ? 'date' : undefined}
+            onClick={() => { setDay(i); setShowAll(false); }}>
+            {weekDay(date, 'short')} <strong>{Number(date.slice(-2))}</strong>
+          </button>;
+        })}
+      </div>
+      <button className="week-switch" onClick={() => setShowAll(!showAll)} aria-pressed={showAll}>
+        <List size={18} />{showAll ? 'Один день' : 'Вся неделя'}
+      </button>
+    </div>
+    {(showAll ? weekDays : [day]).map(i => (
+      <section key={i} className="meal-day">
+        <h2>{weekDay(dayDate(i), 'long')}<span>{dateLabel(dayDate(i))}</span></h2>
+        <div className="day-meals">
+          {mealTypes.map(meal => {
+            const slot = plan.data.slots.find(s => s.day === i && s.meal === meal);
+            const group = plan.data.groups.find(g => g.id === slot?.groupId);
+            if (!slot || !group) return <div key={meal} className="away">
+              <Utensils size={22} />{mealNames[meal]} вне дома
+            </div>;
+            const recipe = group.options[group.selected];
+            const leftover = group.days[0] !== i;
+            return <article className="meal-card" key={meal}>
+              <button className="recipe-open" onClick={() => onRecipe(slot)}>
+                <span className="recipe-art">
+                  <DishArt recipe={recipe} />
+                  <span className="recipe-tag">{mealNames[meal]}</span>
+                </span>
+                <strong className="dish-name">{recipe.name}</strong>
+                <span className="dish-meta">
+                  {leftover ? <span><CookingPot />Разогреть</span> : <>
+                    <span><Clock />{recipe.time} мин</span>
+                    <span><Users />{qty(group.portionPerDay * group.days.length)} порц.</span>
+                    {group.days.length > 1 && <span>На {group.days.length} дня</span>}
+                  </>}
+                </span>
+              </button>
+              {plan.status === 'draft' && <button className="text-action replace" disabled={busy}
+                aria-label={'Заменить с ИИ ' + recipe.name}
+                onClick={() => onReplace(group.id)}><RotateCw size={15} />Заменить с ИИ</button>}
+            </article>;
+          })}
+        </div>
+      </section>
+    ))}
+  </section>;
+}
+
+function Receipt({plan, basket, children}: {plan: SavedPlan; basket: Basket; children: ReactNode}) {
+  const count = basket.rows.filter(row => row.toBuy > 0).length;
+  const hasPrices = count > basket.missing;
+  const labels = {
+    unknown: 'Итог пока неизвестен', within: 'В пределах бюджета',
+    over: 'Бюджет превышен', estimate: 'В бюджете с учётом акций',
+  };
+  return <aside className="receipt">
+    <h2><ShoppingBasket size={24} />Покупки</h2>
+    <div className="receipt-total">
+      <strong>{!count ? 'Всё есть дома' : hasPrices ? money(basket.totalCost) : 'Нет цен'}</strong>
+      {hasPrices && basket.missing > 0 && <small>известная часть</small>}
+    </div>
+    <dl>
+      <div><dt>Бюджет недели</dt><dd>{money(plan.data.profile.weeklyBudget)}</dd></div>
+      <div><dt>Позиций с ценой</dt><dd>{count - basket.missing} из {count}</dd></div>
+      {basket.tripCost > 0 && <div><dt>Поездки</dt><dd>{money(basket.tripCost)}</dd></div>}
+      {basket.savings > 0 && <div><dt>Скидки</dt><dd>{money(basket.savings)}</dd></div>}
+    </dl>
+    <progress max={100} value={basket.coverage} aria-label="Доля позиций с ценой" />
+    <p className={'budget-status ' + basket.budgetStatus}>{labels[basket.budgetStatus]}</p>
+    {basket.stores.length > 0 && <p className="selected-stores"><Store size={16} />{basket.stores.map(storeName).join(', ')}</p>}
+    {basket.indicative && <p className="planner-help">Сумма зависит от наличия и условий скидок в магазине.</p>}
+    {children}
+  </aside>;
+}
+
+export default function WeeklyPlanner({city, onOpenList, children}: {
+  city: string; onOpenList: (id: string) => Promise<void>; children: ReactNode;
+}) {
  const [state,setState]=useState<PlannerState|null>(null),[active,setActive]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[modal,setModal]=useState<string|null>(null),[start,setStart]=useState(dateToday),[mode,setMode]=useState<'deepseek'|'local'>('deepseek'),[working,setWorking]=useState('');const running=useRef(false),pricing=useRef(false),[pricingBusy,setPricingBusy]=useState(false),selected=useRef('');selected.current=active;
  async function refresh(){const r=await fetch('/api/planner',{cache:'no-store'}),v=await r.json() as PlannerState&{error?:string};if(!r.ok)throw new Error(v.error||'Не удалось загрузить');setState(v);if(!selected.current&&v.plans[0])setActive(v.plans[0].id);return v as PlannerState;}
  useEffect(()=>{void refresh().then(s=>{if(s.sources.some(source=>source.id.startsWith('nn-')&&(source.status==='waiting'||!source.lastSuccess||Date.now()-Date.parse(source.lastSuccess)>catalogRefreshIntervalMs)))void run({action:'refreshPrices',automatic:true});}).catch(e=>setError(e.message));},[]);
@@ -54,22 +163,151 @@ export default function WeeklyPlanner({city,onOpenList}:{city:string;onOpenList:
  const plan=state?.plans.find(p=>p.id===active)||null,basket=plan?makeBasket(plan.data,state?.offers||[]):null,canEdit=plan?.status==='draft',slot=modal?.startsWith('recipe:')?plan?.data.slots.find(s=>s.id===modal.slice(7)):null,group=slot?plan?.data.groups.find(g=>g.id===slot.groupId):null;
  const action=(v:Record<string,unknown>)=>plan?run({...v,id:plan.id,revision:plan.revision}):Promise.resolve(null);
  const openList=async(id:string)=>{try{await onOpenList(id);}catch{setError('Список сохранён. Откройте его в разделе «Мои списки».');}};
- return <div className="weekly-planner"><div className="page-heading"><div><div className="eyebrow">СЕМЕЙНОЕ МЕНЮ</div><h1>Неделя уже продумана<span className="heading-dot">.</span></h1><p>От предпочтений семьи — к рецептам и покупкам.</p></div><button className="secondary" disabled={busy||!state} onClick={()=>setModal('family')}><Settings2 size={16}/>Параметры семьи</button></div>
+ const profile = state?.family?.profile;
+ const aiAvailable = !!(state?.ai.configured && profile?.aiConsent);
+ const needsUpdate = state?.family?.revision !== plan?.data.familyRevision;
+ function createMenu() {
+   setMode(aiAvailable ? 'deepseek' : 'local');
+   setModal(profile ? 'generate' : 'family');
+ }
+ function selectPlan(id: string) {
+   setActive(id);
+   setMessage('');
+   setError('');
+ }
+ const familyButton = <button type="button" className="secondary" aria-label="Параметры семьи" disabled={busy} onClick={() => setModal('family')}>
+   <Settings2 size={18}/><span className="family-label">Параметры семьи</span><span className="family-short">Семья</span>
+ </button>;
+
+ return <div className="weekly-planner">
  {error&&<div className="planner-alert" role="alert">{error}</div>}{message&&<div className="planner-success" role="status"><Check size={16}/>{message}</div>}{busy&&<div className="planner-working" role="status"><RefreshCw size={16} className="spin"/> {working==='refreshPrices'?'Проверяем каталоги магазинов и пересчитываем покупки…':working==='replace'?'ИИ подбирает другое блюдо. Это может занять до 90 секунд.':working==='generate'&&mode==='deepseek'?'ИИ составляет меню. Это может занять до 90 секунд.':'Сохраняем и пересчитываем…'}</div>}
- {!state?<div className="planner-welcome"><ChefHat size={36}/><h2>Загружаем ваше меню</h2><button className="secondary" onClick={()=>void refresh().catch(e=>setError(e.message))}>Повторить загрузку</button></div>:<>
- {!state.family?<section className="planner-welcome"><span className="planner-welcome-icon">🥘</span><div className="eyebrow">НАЧНЁМ С ВАШЕЙ СЕМЬИ</div><h2>Что приготовим на этой неделе?</h2><p>Расскажите, сколько вас, что вы любите и какой бюджет удобен.<br/>Сервис предложит блюда, учтёт запасы и соберёт покупки после выбора меню.</p><button className="primary" disabled={busy||!state} onClick={()=>setModal('family')}><Users size={17}/>Заполнить параметры семьи</button><div className="planner-flow"><span>01 · Семья и бюджет</span><span>02 · Меню и замены</span><span>03 · Цены и покупки</span></div></section>:<section className="planner-generator"><div className="family-summary"><span className="planner-welcome-icon small">🥗</span><div><strong>{state.family.profile.members.length} {state.family.profile.members.length===1?'участник':'участника'} · {money(state.family.profile.weeklyBudget)} на неделю</strong><p>{state.family.profile.city} · до {state.family.profile.maxCookMinutes} мин · готовка на {state.family.profile.batchDays} дн.</p></div></div><div className="generator-controls"><label>Начало недели<input type="date" value={start} onChange={e=>setStart(e.target.value)}/></label><label>Как составить<select value={mode} onChange={e=>setMode(e.target.value as typeof mode)}><option value="deepseek">DeepSeek · новые рецепты</option><option value="local">Из встроенных рецептов</option></select></label><button className="primary" disabled={busy||!start} onClick={async()=>{const r=await run({action:'generate',mode,startDate:start});if(r?.id){setActive(r.id);}}}><Sparkles size={16}/>Составить неделю</button></div>{mode==='deepseek'&&(!state.ai.configured||!state.family.profile.aiConsent)&&<p className="planner-help">{!state.ai.configured?'Добавьте API-ключ через «Подключить DeepSeek». ':''}{!state.family.profile.aiConsent?'Разрешите передачу параметров питания в настройках семьи.':''}</p>}</section>}
- <div className="planner-tools"><button className="text-action" disabled={busy} onClick={()=>setModal('ai')}><KeyRound size={15}/>{state.ai.source==='server'?'DeepSeek · подключён сервером':state.ai.configured?'DeepSeek подключён':'Подключить DeepSeek'}</button><button className="text-action" disabled={busy} onClick={()=>void run({action:'refreshPrices'})}><RefreshCw size={15}/>Проверить цены</button><button className="text-action" disabled={busy} onClick={()=>setModal('offers')}><Store size={15}/>Предложения магазинов</button><button className="text-action" disabled={busy} onClick={()=>void refresh().then(()=>setMessage('Данные обновлены')).catch(e=>setError(e.message))}><RefreshCw size={15}/>Обновить</button></div>
- {plan&&basket&&<><div className="planner-section-heading"><div><div className="eyebrow">{plan.data.origin==='deepseek'?'РЕЦЕПТЫ DEEPSEEK':'ВСТРОЕННЫЕ РЕЦЕПТЫ'}</div><h2>{dateLabel(plan.startDate)} — {dateLabel(addDays(plan.startDate,6))}</h2></div><select aria-label="Выбрать сохранённое меню" value={active} onChange={e=>{setActive(e.target.value);}}>{state.plans.map(p=><option key={p.id} value={p.id}>{dateLabel(p.startDate)} · {p.status==='finalized'?'покупки созданы':'черновик'} · {p.data.origin==='deepseek'?'ИИ':'рецепты'}</option>)}</select></div>{state.family&&state.family.revision!==plan.data.familyRevision&&<p className="planner-alert">Параметры семьи изменились. Составьте новую неделю перед созданием покупок.</p>}<div className="planner-layout"><div className="week-days">{Array.from({length:7},(_,day)=><section className="menu-day" key={day}><header><div><span>{new Date(addDays(plan.startDate,day)+'T12:00:00Z').toLocaleDateString('ru-RU',{weekday:'long'})}</span><strong>{dateLabel(addDays(plan.startDate,day))}</strong></div><span className="day-number">{String(day+1).padStart(2,'0')}</span></header><div className="day-meals">{mealTypes.map(meal=>{const s=plan.data.slots.find(s=>s.day===day&&s.meal===meal),g=s?plan.data.groups.find(g=>g.id===s.groupId):null;if(!s||!g)return <div className="meal-empty" key={meal}>{mealNames[meal]} · вне дома</div>;const r=g.options[g.selected],leftover=g.days[0]!==day;return <article key={meal} className={'meal-card '+(s.approved?'approved':'')}><span className="meal-label">{mealNames[meal]}<Check size={13}/></span><button className="meal-open" onClick={()=>setModal('recipe:'+s.id)}><span>{r.emoji}</span><strong>{r.name}</strong></button><p>{leftover?'Разогреть заготовку':r.time+' мин · '+qty(g.portionPerDay*g.days.length)+' порц.'}{!leftover&&g.days.length>1?' на '+g.days.length+' дня':''}</p><button className="meal-approve" disabled={busy||!canEdit} onClick={()=>void action({action:'replace',groupId:g.id})}><RefreshCw size={13}/>Поменять с ИИ</button></article>;})}</div></section>)}</div><aside className="basket-panel"><span className="eyebrow">ПОКУПКИ ПО МЕНЮ</span><h2>Всё для недели</h2><div className="basket-progress"><span>{plan.data.slots.length} приёмов пищи · меню готово к покупкам</span><div><i style={{width:'100%'}}/></div></div><div className="basket-amount">{money(basket.totalCost)}{basket.missing>0&&<small>известная часть</small>}</div><p className="basket-budget">Бюджет · {money(plan.data.profile.weeklyBudget)}</p><div className={'budget-status '+basket.budgetStatus}>{basket.budgetStatus==='estimate'?'Оценка по акциям в бюджете':basket.budgetStatus==='within'?'В пределах бюджета':basket.budgetStatus==='over'?'Бюджет превышен':'Итог пока неизвестен'}</div><dl><div><dt>Продукты</dt><dd>{basket.rows.filter(r=>r.toBuy>0).length}</dd></div><div><dt>Без цены</dt><dd>{basket.missing}</dd></div><div><dt>Скидки по обычной цене</dt><dd>{money(basket.savings)}</dd></div><div><dt>Поездки</dt><dd>{money(basket.tripCost)}</dd></div></dl><div className="recommended-stores"><strong>{plan.data.shoppingStore?'Выбранный магазин':'Магазины для закупки'}</strong><p>{basket.stores.map(storeName).join(' → ')||'Пока нет подходящих цен'}</p><small>Цены найдены для {basket.coverage}% позиций корзины. Это не полнота каталога магазина. {basket.indicative?'Цены зависят от магазина, наличия и условий скидки.':''}</small></div><button className="secondary wide" disabled={busy} onClick={()=>setModal('basket')}><ShoppingBasket size={16}/>Проверить расчёт</button>{canEdit&&<><button className="text-action" disabled={busy} onClick={()=>void action({action:'optimize'})}><Sparkles size={15}/>Подобрать дешевле из вариантов</button>{basket.missing>0&&<p className="planner-help">Список можно сохранить сейчас. Для {basket.missing} продуктов цена ещё неизвестна; общий бюджет пока не подтверждён.</p>}<button className="primary wide" disabled={busy||basket.totalCost>plan.data.profile.weeklyBudget||state.family?.revision!==plan.data.familyRevision} onClick={async()=>{const r=await action({action:'finalize',allowUnpriced:true});if(r?.id)await openList(r.id);}}><Check size={16}/>Создать список покупок</button></>}{plan.listId&&<button className="primary wide" onClick={()=>void openList(plan.listId!)}>Открыть список<ArrowUpRight size={16}/></button>}<p className="planner-help">{state.catalogMessage}</p></aside></div></>}
+ {!state ? <div className="planner-loading" role="status">
+    {error ? <button className="secondary" onClick={() => void refresh().then(() => setError('')).catch(e => setError(e.message))}>
+      Повторить загрузку
+    </button> : <><RefreshCw size={22} className="spin" />Загружаем меню…</>}
+  </div> : <>
+    {!plan && <>
+      <section className="cover">
+        <div className="cover-copy">
+          <div className="date-line"><CalendarDays size={18} />{dateRange(start)}</div>
+          <h1>Что будем<br/><em>готовить?</em></h1>
+          <p>{profile
+            ? 'Бюджет на неделю ' + money(profile.weeklyBudget) + '. На одно блюдо до ' + profile.maxCookMinutes + ' минут.'
+            : 'Укажите вкусы семьи и бюджет, чтобы получить меню на неделю и список покупок.'}</p>
+          <div className="cover-actions">
+            <button className="primary" disabled={busy} onClick={createMenu}>
+              <ChefHat size={20} />Составить меню
+            </button>
+            {profile && familyButton}
+          </div>
+        </div>
+        <img className="cover-art" src="/kitchen/pasta-table.webp" width="1260" height="840" alt="" fetchPriority="high" />
+      </section>
+      {children}
+    </>}
+    {plan && basket && <>
+      <section className="plan-header">
+        <div className="plan-intro">
+          <div className="week-select">
+            <CalendarDays size={18} />{dateRange(plan.startDate)}<ChevronDown size={16} />
+            <select aria-label="Выбрать сохранённое меню" value={active} onChange={event => selectPlan(event.target.value)}>
+              {state.plans.map(p => <option key={p.id} value={p.id}>
+                {dateRange(p.startDate)} · {p.startDate.slice(0,4)} · {p.status === 'finalized' ? 'покупки созданы' : 'черновик'} · {p.data.origin === 'deepseek' ? 'ИИ' : 'книга рецептов'}
+              </option>)}
+            </select>
+          </div>
+          <h1>Меню <em>на неделю</em></h1>
+          <div className="cover-actions">
+            <button className="primary" disabled={busy} onClick={createMenu}><Plus size={19}/>Новое меню</button>
+            {familyButton}
+          </div>
+        </div>
+        <img className="cover-art" src="/kitchen/pasta-table.webp" width="1260" height="840" alt="" />
+      </section>
+      {needsUpdate && canEdit && <p className="planner-alert">Параметры семьи изменились. Составьте новое меню перед созданием списка покупок.</p>}
+      <div className="planner-layout">
+        <Meals key={plan.id} plan={plan} busy={busy} onRecipe={s => setModal('recipe:' + s.id)}
+          onReplace={groupId => {
+            if (!aiAvailable) setModal(state.ai.configured ? 'family' : 'ai');
+            else void action({action:'replace', groupId});
+          }} />
+        <Receipt plan={plan} basket={basket}>
+          <button className="secondary wide" disabled={busy} onClick={() => setModal('basket')}>
+            <ReceiptText size={17} />Проверить расчёт
+          </button>
+          {canEdit && <>
+            <button className="primary wide" disabled={busy || basket.totalCost > plan.data.profile.weeklyBudget || needsUpdate}
+              onClick={async () => {
+                const result = await action({action: 'finalize', allowUnpriced: true});
+                if (result?.id) await openList(result.id);
+              }}><ClipboardList size={17} />Создать список покупок</button>
+            <button className="text-action" disabled={busy} onClick={() => void action({action:'optimize'})}>
+              Подобрать варианты дешевле
+            </button>
+          </>}
+          {plan.listId && <button className="primary wide" onClick={() => void openList(plan.listId!)}>
+            <ClipboardList size={17} />Открыть список
+          </button>}
+        </Receipt>
+      </div>
+    </>}
+
+    <div className="planner-tools">
+      <button className="text-action" disabled={busy} onClick={() => setModal('offers')}><Store size={17}/>Предложения магазинов</button>
+      <button className="text-action" disabled={busy || pricingBusy} onClick={() => void run({action:'refreshPrices'})}>
+        <RefreshCw className={pricingBusy ? 'spin' : ''} size={16}/>{pricingBusy ? 'Проверяем цены' : 'Проверить цены'}
+      </button>
+      <button className="text-action" disabled={busy} onClick={() => setModal('ai')}><KeyRound size={16}/>
+        {state.ai.configured ? 'Настройки DeepSeek' : 'Подключить DeepSeek'}
+      </button>
+      <button className="text-action" disabled={busy} onClick={() => void refresh().then(() => setMessage('Данные обновлены')).catch(e => setError(e.message))}>
+        <RotateCw size={16}/>Обновить меню
+      </button>
+    </div>
+    {modal === 'generate' && profile && <Dialog title="Новое меню" error={error} busy={busy} onClose={() => setModal(null)}>
+      <form className="offer-form" onSubmit={async event => {
+        event.preventDefault();
+        const result = await run({ action: 'generate', mode, startDate: start });
+        if (result?.id) {
+          selectPlan(result.id);
+          setModal(null);
+          window.scrollTo(0, 0);
+        }
+      }}>
+        <div className="profile-info">
+          <Users size={20} />
+          <span>{profile.members.length} чел. · {money(profile.weeklyBudget)} на неделю<br/>
+            {profile.city} · до {profile.maxCookMinutes} мин на блюдо</span>
+        </div>
+        <label>Начало недели<input type="date" required value={start} onChange={e => setStart(e.target.value)}/></label>
+        <label>Как составить меню
+          <select value={mode} onChange={e => setMode(e.target.value as typeof mode)}>
+            <option value="local">Из встроенных рецептов</option>
+            <option value="deepseek">Новые рецепты с DeepSeek</option>
+          </select>
+        </label>
+        {mode === 'deepseek' && !aiAvailable && <div className="planner-help">
+          {!state.ai.configured && <button type="button" className="text-action" onClick={() => setModal('ai')}>Подключить DeepSeek</button>}
+          {!profile.aiConsent && <p>Разрешите передачу параметров питания в настройках семьи.</p>}
+        </div>}
+        <div className="planner-actions">{familyButton}
+          <button className="primary" type="submit" disabled={busy || !start || (mode === 'deepseek' && !aiAvailable)}>
+            <ChefHat size={18}/>{busy ? 'Составляем меню…' : 'Составить неделю'}
+          </button>
+        </div>
+        {busy && mode === 'deepseek' && <p className="planner-help">Подбор блюд может занять до 90 секунд.</p>}
+      </form>
+    </Dialog>}
  </>}
- {modal==='family'&&<Dialog busy={busy} error={error} title="Параметры семьи" onClose={()=>setModal(null)}><FamilyForm initial={state?.family?.profile||defaultFamily(city)} busy={busy} onSave={async profile=>{const r=await run({action:'saveFamily',profile,revision:state?.family?.revision||0});if(r)setModal(null);}}/></Dialog>}
+ {modal==='family'&&<Dialog busy={busy} error={error} title="Параметры семьи" onClose={()=>setModal(null)}><FamilyForm initial={state?.family?.profile||defaultFamily(city)} busy={busy} onSave={async profile=>{const r=await run({action:'saveFamily',profile,revision:state?.family?.revision||0});if (r) { setMode(state?.ai.configured && profile.aiConsent ? 'deepseek' : 'local'); setModal('generate'); }}}/></Dialog>}
  {modal==='ai'&&state&&<Dialog busy={busy} error={error} title="Подключить DeepSeek" onClose={()=>setModal(null)}>{state.ai.source==='server'?<div className="ai-security"><ShieldCheck size={24}/><p>DeepSeek подключён через сервер. Вводить ключ здесь не нужно. Используется DeepSeek Flash; запросы оплачиваются с баланса DeepSeek. Чтобы сменить ключ, измените DEEPSEEK_API_KEY в настройках Netlify и выполните деплой. Использовано {state.ai.callsToday} из 100 запросов за последние 24 часа.</p></div>:<form className="offer-form" onSubmit={async e=>{e.preventDefault();const form=e.currentTarget,f=new FormData(form);const r=await run({action:'saveAI',key:String(f.get('key')||''),model:String(f.get('model'))});if(r){form.reset();setModal(null);}}}><div className="ai-security"><ShieldCheck size={24}/><p>Ключ проверяется у DeepSeek и хранится на сервере в зашифрованном виде. Приложение не возвращает его в браузер после сохранения.</p></div><label>API-ключ DeepSeek<input name="key" type="password" required maxLength={4096} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="Вставьте полный API-ключ из кабинета DeepSeek"/></label><p className="planner-help">Нужен полный ключ из кабинета DeepSeek, а не скрытая строка со звёздочками. Пароль сайта и секреты Netlify сюда не подходят.</p><label>Модель<select name="model" defaultValue={state.ai.model}><option value="deepseek-flash">DeepSeek Flash</option><option value="deepseek-v4-pro">DeepSeek V4 Pro</option></select></label><p className="planner-help">Списание идёт с вашего баланса DeepSeek. Использовано {state.ai.callsToday} из 100 запросов за последние 24 часа. Для генерации нужно отдельное согласие в параметрах семьи.</p><a className="text-action" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">Открыть кабинет DeepSeek<ArrowUpRight size={15}/></a><button className="primary" disabled={busy}><KeyRound size={16}/>Сохранить и проверить ключ</button>{state.ai.configured&&<button className="secondary" type="button" disabled={busy} onClick={async()=>{if(await run({action:'removeAI'}))setModal(null);}}>Удалить сохранённый ключ</button>}</form>}</Dialog>}
  {modal==='offers'&&state&&<Dialog busy={busy} error={error} title="Проверенные предложения" onClose={()=>setModal(null)}><p className="planner-help">{state.catalogMessage} Цена годна для сравнения 48 часов; учитываются город, состав, карты и сроки акции.</p><div className="planner-actions"><button className="secondary" disabled={busy} onClick={()=>void run({action:'refreshPrices'})}><RefreshCw size={16}/>Проверить все магазины</button><button className="primary" disabled={busy} onClick={()=>setModal('offer')}><Plus size={16}/>Ввести цену из магазина</button></div><div className="price-source-grid">{state.sources.filter(s=>s.id.startsWith('nn-')).map(source=><article key={source.id}><header><strong>{storeName(source.store)}</strong><span className={source.status==='ok'?'source-ok':'source-pending'}>{source.status==='ok'?'Обновлён':['continuing','syncing'].includes(source.status)?'Обновляется':'Нужны данные'}</span></header><p className="source-origin">{sourceOrigin(source.url)}</p><p>{source.message}</p><small>{source.city} · {source.products} товаров{source.lastSuccess?' · '+dateLabel(source.lastSuccess.slice(0,10)):''}</small><a href={source.url} target="_blank" rel="noopener noreferrer">Каталог источника<ArrowUpRight size={13}/></a></article>)}</div><div className="offers-list">{state.offers.filter(o=>!o.disabled).map(o=><article key={o.id}><div><strong>{o.name}</strong><p>{storeName(o.store)} · {o.city} · {qty(o.packQuantity)} {foodMap.get(o.foodId)?.unit}</p><small>{offerOrigin(o)} · {dateLabel(o.verifiedAt.slice(0,10))}{Date.now()-Date.parse(o.verifiedAt)>48*3600000?' · устарело':''}</small></div><b>{money(o.price)}</b>{o.kind==='manual'&&<button className="icon-btn" disabled={busy} aria-label={'Удалить цену '+o.name} onClick={()=>void run({action:'disableOffer',id:o.id})}><Trash2 size={16}/></button>}</article>)}{!state.offers.some(o=>!o.disabled)&&<p className="planner-help">Пока нет подтверждённых цен для меню. Добавленные товары будут участвовать в расчёте автоматически.</p>}</div></Dialog>}
  {modal==='offer'&&<Dialog busy={busy} error={error} title="Цена и условия акции" onClose={()=>setModal('offers')}><OfferForm city={state?.family?.profile.city||city} busy={busy} onSave={async v=>{if(await run(v))setModal('offers');}}/></Dialog>}
- {modal==='basket'&&basket&&plan&&<Dialog busy={busy} error={error} title="Расчёт покупок" onClose={()=>setModal(null)}><p className="planner-help">Количество учитывает всю неделю и готовку партиями. Запасы вычтены; сравнивается стоимость нужного количества упаковок и весовых товаров.</p><label>Где покупать<select aria-label="Магазин для всей корзины" disabled={busy||!canEdit} value={plan.data.shoppingStore||""} onChange={e=>void action({action:"shoppingStore",store:e.target.value||null})}><option value="">Подобрать магазины по параметрам семьи</option>{plan.data.profile.stores.map(id=><option key={id} value={id}>Только {storeName(id)}</option>)}</select></label><div className="store-comparison"><h3>Если покупать в одном магазине</h3>{basket.comparisons.map(c=><div key={c.store}><span>{storeName(c.store)}<small>{c.coverage}% позиций с ценой · без цены: {c.missing}</small></span><strong>{c.cost===null?'Нет цен':money(c.cost)}{c.cost!==null&&c.missing>0&&<small>известная часть</small>}</strong></div>)}{!basket.comparisons.length&&<p className="planner-help">Сравнение появится после получения подходящих цен.</p>}<p className="planner-help">Неполные корзины нельзя сравнивать по одной сумме. Рекомендация сначала учитывает покрытие продуктов, затем стоимость и число поездок.</p></div><h3>Каждый продукт по магазинам</h3><p className="planner-help">В каждой ячейке — стоимость всего нужного количества с учётом упаковок. Прочерк означает отсутствие подходящей подтверждённой цены.</p><div className="basket-table-wrap"><table className="basket-table"><thead><tr><th>Продукт</th>{plan.data.profile.stores.map(id=><th key={id}>{storeName(id)}</th>)}</tr></thead><tbody>{basketQuoteMatrix(plan.data,state?.offers||[]).map(row=><tr key={row.foodId}><td><strong>{row.name}</strong><small>{qty(row.quantity)} {row.unit}</small></td>{row.stores.map(c=><td key={c.store}>{c.cost===null?<small>{c.reason}</small>:money(c.cost)}</td>)}</tr>)}</tbody></table></div><h3>Выбранные покупки</h3><div className="basket-table-wrap"><table className="basket-table"><thead><tr><th>Продукт</th><th>Нужно / дома</th><th>Купить</th><th>Стоимость</th></tr></thead><tbody>{basket.rows.map(row=><tr key={row.foodId}><td><strong>{row.name}</strong>{row.offer&&<small>{storeName(row.offer.store)} · {offerOrigin(row.offer)}{row.offer.loyaltyRequired?(row.offer.kind==='official-search'?' · условия скидки уточнить':' · по карте'):''}</small>}</td><td>{qty(row.required)} / {qty(row.pantry)} {row.unit}</td><td>{row.offer?(row.offer.variableWeight?qty(row.packs)+' кг':row.packs+' уп. × '+qty(row.offer.packQuantity)+' '+row.unit):qty(row.toBuy)+' '+row.unit}</td><td>{row.cost===null?<span className="unpriced">Нет цены</span>:money(row.cost)}{row.offer?.url&&<a href={row.offer.url} target="_blank" rel="noopener noreferrer" aria-label="Посмотреть товар"><ArrowUpRight size={14}/></a>}</td></tr>)}</tbody></table></div><p className="planner-help">Известные покупки: {money(basket.knownCost)}. Поездки: {money(basket.tripCost)}. Без цены: {basket.missing}. {basket.missing?'Общая сумма и соблюдение бюджета пока не подтверждены.':'Сумма проверена по доступным предложениям.'}</p><button className="secondary" onClick={()=>setModal('offers')}>Добавить цены магазинов</button></Dialog>}
- {slot&&group&&plan&&<Dialog busy={busy} error={error} title={mealNames[slot.meal]+' · '+dateLabel(addDays(plan.startDate,slot.day))} onClose={()=>setModal(null)}><div className="recipe-variants">{group.options.map((r,i)=><button key={r.id} className={group.selected===i?'selected':''} disabled={busy||!canEdit} onClick={()=>void action({action:'choose',groupId:group.id,selected:i})}><span>{r.emoji}</span><strong>{r.name}</strong><small>{r.time} мин</small></button>)}</div><RecipeContent plan={plan} slot={slot}/>{group.days.length>1&&<p className="planner-help">Одна готовка на {group.days.length} дня: {group.days.map(d=>dateLabel(addDays(plan.startDate,d))).join(', ')}. Замена блюда меняет всю партию и автоматически пересчитывает покупки.</p>}{canEdit&&<button className="primary wide" disabled={busy} onClick={()=>void action({action:'replace',groupId:group.id})}><RefreshCw size={17}/>Поменять блюдо с ИИ</button>}</Dialog>}
+ {modal==='basket'&&basket&&plan&&<Dialog busy={busy} error={error} title="Расчёт покупок" onClose={()=>setModal(null)}><p className="planner-help">Количество учитывает всю неделю и готовку партиями. Запасы вычтены; сравнивается стоимость нужного количества упаковок и весовых товаров.</p><label>Где покупать<select aria-label="Магазин для всей корзины" disabled={busy||!canEdit} value={plan.data.shoppingStore||""} onChange={e=>void action({action:"shoppingStore",store:e.target.value||null})}><option value="">Подобрать магазины по параметрам семьи</option>{plan.data.profile.stores.map(id=><option key={id} value={id}>Только {storeName(id)}</option>)}</select></label><div className="store-comparison"><h3>Если покупать в одном магазине</h3>{basket.comparisons.map(c=><div key={c.store}><span>{storeName(c.store)}<small>{c.coverage}% позиций с ценой · без цены: {c.missing}</small></span><strong>{c.cost===null?'Нет цен':money(c.cost)}{c.cost!==null&&c.missing>0&&<small>известная часть</small>}</strong></div>)}{!basket.comparisons.length&&<p className="planner-help">Сравнение появится после получения подходящих цен.</p>}<p className="planner-help">Неполные корзины нельзя сравнивать по одной сумме. Рекомендация сначала учитывает покрытие продуктов, затем стоимость и число поездок.</p></div><h3>Каждый продукт по магазинам</h3><p className="planner-help">В каждой ячейке — стоимость всего нужного количества с учётом упаковок. Прочерк означает отсутствие подходящей подтверждённой цены.</p><div className="basket-table-wrap"><table className="basket-table"><thead><tr><th>Продукт</th>{plan.data.profile.stores.map(id=><th key={id}>{storeName(id)}</th>)}</tr></thead><tbody>{basketQuoteMatrix(plan.data,state?.offers||[]).map(row=><tr key={row.foodId}><td><strong>{row.name}</strong><small>{qty(row.quantity)} {row.unit}</small></td>{row.stores.map(c=><td key={c.store}>{c.cost===null?<small>{c.reason}</small>:money(c.cost)}</td>)}</tr>)}</tbody></table></div><h3>Выбранные покупки</h3><div className="basket-table-wrap"><table className="basket-table"><thead><tr><th>Продукт</th><th>Нужно / дома</th><th>Купить</th><th>Стоимость</th></tr></thead><tbody>{basket.rows.map(row=><tr key={row.foodId}><td><strong>{row.name}</strong>{row.offer&&<small>{storeName(row.offer.store)} · {offerOrigin(row.offer)}{row.offer.loyaltyRequired?(row.offer.kind==='official-search'?' · условия скидки уточнить':' · по карте'):''}</small>}</td><td>{qty(row.required)} / {qty(row.pantry)} {row.unit}</td><td>{row.offer?(row.offer.variableWeight?qty(row.packs)+' кг':row.packs+' уп. × '+qty(row.offer.packQuantity)+' '+row.unit):qty(row.toBuy)+' '+row.unit}</td><td>{row.cost===null?<span className="unpriced">Нет цены</span>:money(row.cost)}{row.offer?.url&&<a href={row.offer.url} target="_blank" rel="noopener noreferrer" aria-label="Посмотреть товар"><ArrowUpRight size={14}/></a>}</td></tr>)}</tbody></table></div><p className="planner-help">{basket.missing && !basket.knownCost ? 'Подходящих цен пока нет.' : 'Известные покупки на ' + money(basket.knownCost) + '.'} Поездки: {money(basket.tripCost)}. Без цены: {basket.missing}. {basket.missing?'Общая сумма и соблюдение бюджета пока не подтверждены.':'Сумма проверена по доступным предложениям.'}</p><button className="secondary" onClick={()=>setModal('offers')}>Добавить цены магазинов</button></Dialog>}
+ {slot&&group&&plan&&<Dialog busy={busy} error={error} title={mealNames[slot.meal]+' · '+dateLabel(addDays(plan.startDate,slot.day))} onClose={()=>setModal(null)}><div className="recipe-variants">{group.options.length > 1 && group.options.map((r,i)=><button key={r.id} className={group.selected===i?'selected':''} disabled={busy||!canEdit} onClick={()=>void action({action:'choose',groupId:group.id,selected:i})}><span className="option-image"><DishArt recipe={r}/></span><strong>{r.name}</strong><small>{r.time} мин</small></button>)}</div><RecipeContent plan={plan} slot={slot}/>{group.days.length>1&&<p className="planner-help">Одна готовка на {group.days.length} дня: {group.days.map(d=>dateLabel(addDays(plan.startDate,d))).join(', ')}. Замена блюда меняет всю партию и автоматически пересчитывает покупки.</p>}{canEdit&&<button className="primary wide" disabled={busy} onClick={()=>void action({action:'replace',groupId:group.id})}><RefreshCw size={17}/>Поменять блюдо с ИИ</button>}</Dialog>}
  </div>;
 }
 function RecipeContent({plan,slot}:{plan:SavedPlan;slot:MealSlot}){
  const g=plan.data.groups.find(g=>g.id===slot.groupId)!,r=g.options[g.selected],servings=g.portionPerDay*g.days.length,leftover=g.days[0]!==slot.day;
- return <div className="menu-recipe"><div className="menu-recipe-heading"><span>{r.emoji}</span><div><h3>{r.name}</h3><p><Clock size={14}/> {r.time} мин · {qty(servings)} порц. на всю партию · {r.origin==='deepseek'?'DeepSeek':'встроенный рецепт'}</p></div></div>{leftover&&<p className="planner-success">Сегодня используется заготовка от {dateLabel(addDays(plan.startDate,g.days[0]))}. Новые ингредиенты для неё в покупки не добавляются.</p>}<h4>Ингредиенты на всю готовку</h4><div className="menu-ingredients">{r.ingredients.map((i,n)=><div key={i.foodId+'-'+n}><span>{foodMap.get(i.foodId)?.name}</span><strong>{qty(i.quantity*servings)} {foodMap.get(i.foodId)?.unit}</strong></div>)}</div><h4>Как приготовить</h4><ol className="menu-recipe-steps">{r.steps.map((s,i)=><li key={i}>{s}</li>)}</ol><p className="planner-help">Шаги описывают способ приготовления; количества выше уже пересчитаны на семью. Увеличенная партия может потребовать больше времени и посуду большего объёма.</p>{plan.data.profile.members.some(m=>m.age<5&&m.meals.includes(slot.meal))&&<p className="storage-note">Для детей младше 5 лет измельчайте орехи и подавайте пищу в подходящей возрасту форме. <a href="https://www.nhs.uk/baby/weaning-and-feeding/foods-to-avoid-giving-babies-and-young-children/" target="_blank" rel="noopener noreferrer">Рекомендации NHS</a>.</p>}{g.days.length>1&&<p className="storage-note">Разделите на небольшие ёмкости и уберите в холодильник в течение 2 часов. Храните при температуре до 4 °C не дольше {r.storageDays} дней; разогревайте до 74 °C. Условия упаковки и состояние продукта имеют приоритет. <a href="https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/steps-keep-food-safe" target="_blank" rel="noopener noreferrer">Правила хранения USDA</a>.</p>}</div>;
+ return <div className="menu-recipe"><div className="menu-recipe-heading"><span className="option-image"><DishArt recipe={r}/></span><div><h3>{r.name}</h3><p><Clock size={14}/> {r.time} мин · {qty(servings)} порц. на всю партию · {r.origin==='deepseek'?'DeepSeek':'встроенный рецепт'}</p></div></div>{leftover&&<p className="planner-success">Сегодня используется заготовка от {dateLabel(addDays(plan.startDate,g.days[0]))}. Новые ингредиенты для неё в покупки не добавляются.</p>}<h4>Ингредиенты на всю готовку</h4><div className="menu-ingredients">{r.ingredients.map((i,n)=><div key={i.foodId+'-'+n}><span>{foodMap.get(i.foodId)?.name}</span><strong>{qty(i.quantity*servings)} {foodMap.get(i.foodId)?.unit}</strong></div>)}</div><h4>Как приготовить</h4><ol className="menu-recipe-steps">{r.steps.map((s,i)=><li key={i}>{s}</li>)}</ol><p className="planner-help">Шаги описывают способ приготовления; количества выше уже пересчитаны на семью. Увеличенная партия может потребовать больше времени и посуду большего объёма.</p>{plan.data.profile.members.some(m=>m.age<5&&m.meals.includes(slot.meal))&&<p className="storage-note">Для детей младше 5 лет измельчайте орехи и подавайте пищу в подходящей возрасту форме. <a href="https://www.nhs.uk/baby/weaning-and-feeding/foods-to-avoid-giving-babies-and-young-children/" target="_blank" rel="noopener noreferrer">Рекомендации NHS</a>.</p>}{g.days.length>1&&<p className="storage-note">Разделите на небольшие ёмкости и уберите в холодильник в течение 2 часов. Храните при температуре до 4 °C не дольше {r.storageDays} дней; разогревайте до 74 °C. Условия упаковки и состояние продукта имеют приоритет. <a href="https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/steps-keep-food-safe" target="_blank" rel="noopener noreferrer">Правила хранения USDA</a>.</p>}</div>;
 }
