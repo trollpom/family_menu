@@ -1,0 +1,8 @@
+{
+  "framework": "nextjs",
+  "installCommand": "npx --yes pnpm@11.25.0 install --frozen-lockfile",
+  "buildCommand": "npm run build:netlify",
+  "functions": {
+    "app/api/planner/route.ts": { "maxDuration": 180 }
+  }
+}
