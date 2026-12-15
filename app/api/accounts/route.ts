@@ -138,6 +138,9 @@ export async function POST(request:Request) {
     return await newSession(id,false,previous,ops);
   } catch(e) {
     if(e instanceof z.ZodError || e instanceof SyntaxError) return fail('Проверьте заполненные поля.');
+    console.error('Account storage failure',e instanceof Error ? {
+      type:e.name, reason:e.message.replace(/[^a-zA-Z0-9 .:;_-]/g,' ').replace(/[a-zA-Z0-9_-]{20,}/g,'…').slice(0,120)
+    } : 'unknown');
     return fail('Не удалось сохранить данные. Повторите попытку.',503);
   }
 }

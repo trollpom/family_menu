@@ -9,10 +9,11 @@ class BlobPreconditionFailedError extends Error {}
 let data = null, version = 0;
 const mock = {
   BlobPreconditionFailedError,
+  async head(){return {etag:String(version)}},
   async get(key, options) {
     assert.equal(key, "snapshot");
     assert.deepEqual(options, {access: "private", useCache: false});
-    return data && {statusCode: 200, stream: new Response(data).body, blob: {etag: String(version)}};
+    return data && {statusCode: 200, stream: new Response(data).body, blob: {etag: '"'+version+'"'}};
   },
   async put(key, bytes, options) {
     assert.equal(options.access, "private");
