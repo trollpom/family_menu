@@ -12,6 +12,8 @@ export const dynamic='force-dynamic';
 // touches personal shopping lists.
 export async function POST(request:Request){
   const job=env.APP_RUNTIME==='netlify'&&await verifyCatalogJob(request,process.env.APP_SESSION_SECRET);
+  if(!job && env.APP_RUNTIME==='netlify' && process.env.VERCEL==='1' && (await getChatGPTUser())?.role!=='admin')
+    return Response.json({error:'Только для администратора'},{status:403});
   if(env.APP_RUNTIME==='netlify' && !job&&!await getChatGPTUser())return Response.json({error:'Войдите в аккаунт'},{status:401});
   if(!job&&!sameRequestOrigin(request))return Response.json({error:'Запрос отклонён'},{status:403});
   const options = request.headers.get('content-type')?.includes('application/json') ? await request.json().catch(() => null) : null;

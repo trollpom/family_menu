@@ -2,9 +2,11 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { resolveSiteIdentity } from "../lib/site-identity";
 import { env } from "cloudflare:workers";
+import { accountsEnabled, accountUser } from "../lib/accounts";
 import { netlifyUser } from "../lib/netlify-auth";
 
 export type ChatGPTUser = {
+  role?: "guest" | "user" | "admin";
   userId: string;
   displayName: string;
   email: string;
@@ -24,6 +26,7 @@ const CALLBACK_PATH = "/callback";
 export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
   const requestHeaders = await headers();
   // Public hosting cannot trust visitor-supplied Sites identity headers.
+  if (accountsEnabled()) return accountUser(requestHeaders);
   if (env.APP_RUNTIME === "netlify") return netlifyUser(requestHeaders);
   const platformId = requestHeaders.get(USER_ID_HEADER);
   const email = requestHeaders.get(USER_EMAIL_HEADER);

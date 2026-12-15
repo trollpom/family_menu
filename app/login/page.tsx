@@ -1,3 +1,5 @@
+import { AccountPage } from "../account-ui";
+import { accountsEnabled } from "../../lib/accounts";
 import { env } from "cloudflare:workers";
 import { redirect } from "next/navigation";
 import { getChatGPTUser } from "../chatgpt-auth";
@@ -6,7 +8,12 @@ import { netlifyAuthConfigured } from "../../lib/netlify-auth";
 export const dynamic = "force-dynamic";
 export default async function Login({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   if (env.APP_RUNTIME !== "netlify") redirect("/");
-  if (await getChatGPTUser()) redirect("/");
+  const user = await getChatGPTUser();
+  if (accountsEnabled()) {
+    if(user && user.role!=='guest') redirect("/");
+    return <AccountPage isGuest={user?.role==='guest'} />;
+  }
+  if (user) redirect("/");
   const configured = netlifyAuthConfigured(), { error } = await searchParams;
   return <main className="login">
     <section>

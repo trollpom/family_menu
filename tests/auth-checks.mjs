@@ -6,6 +6,7 @@ let supplied=new Headers(),identityCalls=0;
 const module={exports:{}};
 new Function('require','module','exports',code)(name=>{
   if(name==='cloudflare:workers')return {env:{}};
+  if(name==='../lib/accounts')return {accountsEnabled:()=>false};
   if(name==='../lib/netlify-auth')return {netlifyUser:async()=>null};
   if(name==='next/headers')return {headers:async()=>supplied};
   if(name==='next/navigation')return {redirect:path=>{throw new Error('redirect '+path);}};

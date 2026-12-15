@@ -68,6 +68,7 @@ try {
       if(name==='next/headers')return {headers:async()=>supplied};
       if(name==='next/navigation')return {redirect:value=>{throw new Error(value);}};
       if(name==='../lib/site-identity')return {resolveSiteIdentity:()=>{identityCalls++;throw new Error('untrusted identity');}};
+      if(name==='../lib/accounts')return {accountsEnabled:()=>false};
       if(name==='../lib/netlify-auth')return auth;
       throw new Error(name);
     },chat,chat.exports);

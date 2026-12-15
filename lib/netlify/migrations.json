@@ -26,5 +26,9 @@
   {
     "name": "0006_catalog_job_parts.sql",
     "sql": "CREATE TABLE `catalog_job_parts` (\n\t`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,\n\t`source_id` text NOT NULL,\n\t`data` text NOT NULL,\n\tFOREIGN KEY (`source_id`) REFERENCES `catalog_jobs`(`source_id`) ON UPDATE no action ON DELETE cascade\n);\n--> statement-breakpoint\nCREATE INDEX `catalog_job_parts_source` ON `catalog_job_parts` (`source_id`,`id`);--> statement-breakpoint\nCREATE INDEX `products_source_version` ON `products` (`source_id`,`updated_at`);"
+  },
+  {
+    "name": "0007_personal_accounts.sql",
+    "sql": "CREATE TABLE fm_accounts (\n  id TEXT PRIMARY KEY NOT NULL,\n  role TEXT NOT NULL CHECK(role IN ('user','admin')),\n  credential TEXT NOT NULL UNIQUE,\n  public_key TEXT NOT NULL,\n  counter INTEGER NOT NULL,\n  disabled INTEGER NOT NULL DEFAULT 0,\n  created_at INTEGER NOT NULL,\n  CHECK ((role = 'admin') = (id = 'netlify-owner'))\n);\nCREATE TABLE fm_sessions (\n  hash TEXT PRIMARY KEY NOT NULL,\n  user_id TEXT NOT NULL,\n  guest INTEGER NOT NULL,\n  expires INTEGER NOT NULL\n);\nCREATE INDEX fm_sessions_owner ON fm_sessions(user_id);\nCREATE INDEX fm_sessions_expiry ON fm_sessions(expires);\nCREATE TABLE fm_challenges (\n  hash TEXT PRIMARY KEY NOT NULL,\n  purpose TEXT NOT NULL,\n  user_id TEXT NOT NULL,\n  name TEXT NOT NULL,\n  challenge TEXT NOT NULL,\n  expires INTEGER NOT NULL\n);\nCREATE TABLE fm_corrections (\n  id TEXT PRIMARY KEY NOT NULL,\n  changes TEXT NOT NULL\n);\n"
   }
 ]

@@ -139,14 +139,15 @@ function Receipt({plan, basket, children}: {plan: SavedPlan; basket: Basket; chi
   </aside>;
 }
 
-export default function WeeklyPlanner({city, onOpenList, children}: {
+export default function WeeklyPlanner({city, onOpenList, children, autoSync=true}: {
+  autoSync?:boolean;
   city: string; onOpenList: (id: string) => Promise<void>; children: ReactNode;
 }) {
  const [state,setState]=useState<PlannerState|null>(null),[active,setActive]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[modal,setModal]=useState<string|null>(null),[start,setStart]=useState(dateToday),[mode,setMode]=useState<'deepseek'|'local'>('deepseek'),[working,setWorking]=useState('');const running=useRef(false),pricing=useRef(false),[pricingBusy,setPricingBusy]=useState(false),selected=useRef('');selected.current=active;
  async function refresh(){const r=await fetch('/api/planner',{cache:'no-store'}),v=await r.json() as PlannerState&{error?:string};if(!r.ok)throw new Error(v.error||'Не удалось загрузить');setState(v);if(!selected.current&&v.plans[0])setActive(v.plans[0].id);return v as PlannerState;}
- useEffect(()=>{void refresh().then(s=>{if(s.sources.some(source=>source.id.startsWith('nn-')&&(source.status==='waiting'||!source.lastSuccess||Date.now()-Date.parse(source.lastSuccess)>catalogRefreshIntervalMs)))void run({action:'refreshPrices',automatic:true});}).catch(e=>setError(e.message));},[]);
+ useEffect(()=>{void refresh().then(s=>{if(autoSync && s.sources.some(source=>source.id.startsWith('nn-')&&(source.status==='waiting'||!source.lastSuccess||Date.now()-Date.parse(source.lastSuccess)>catalogRefreshIntervalMs)))void run({action:'refreshPrices',automatic:true});}).catch(e=>setError(e.message));},[]);
  useEffect(() => {
-  if (!state || busy || pricingBusy) return;
+  if (!autoSync || !state || busy || pricingBusy) return;
   const selectedSources = state.sources.filter(source => !state.family || state.family.profile.stores.includes(source.store));
   const continuing = selectedSources.some(source => source.status === 'continuing');
   const syncing = selectedSources.filter(source => source.status === 'syncing');

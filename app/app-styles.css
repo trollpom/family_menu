@@ -752,3 +752,28 @@ html[data-theme=dark] .cover-art { mix-blend-mode: normal; border-radius: 45% 52
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* Personal accounts */
+.account-link { color:var(--green); font-weight:700; padding:9px 14px; background:var(--green-soft); border-radius:32px; font-size:.94rem }
+.entry { display:grid; gap:18px; padding-block:22px; text-align:center }
+.entry .cover-art { width:min(240px,72%); margin:0 auto }
+.entry h1 { margin:0; font-size:clamp(1.7rem,6vw,2.4rem) }
+.entry-tabs { display:flex; background:var(--surface-alt); padding:4px; border-radius:14px }
+.entry-tabs button { flex:auto; min-height:44px; font-size:.92rem; font-weight:700; border-radius:10px }
+.entry-tabs button[aria-pressed=true] { background:var(--surface); color:var(--red); box-shadow:var(--shadow) }
+.entry form { text-align:left }
+.entry form h2 { font-size:1.45rem }
+.entry form p, .entry-owner, .user-row p { font-size:.91rem; color:var(--muted) }
+.entry-owner { text-decoration:underline; text-underline-offset:4px; padding:8px }
+.entry-actions, .user-row, .account-settings h2 { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+.account-settings { display:grid; gap:18px; margin-bottom:22px }
+.account-settings .settings-card { display:grid; gap:16px }
+.account-settings .settings-card h2 { margin:0 }
+.admin-panel summary { cursor:pointer; padding:12px 0; color:var(--green); font-weight:700 }
+.admin-panel details { border-top:1px solid var(--border) }
+.admin-panel label, .admin-panel form { margin-top:12px }
+.user-row { justify-content:space-between; padding:12px 0 }
+@media (max-width: 365px) {
+  .masthead .account-link { padding:8px; font-size:.86rem }
+  .masthead .wordmark { font-size:1.1rem }
+}
